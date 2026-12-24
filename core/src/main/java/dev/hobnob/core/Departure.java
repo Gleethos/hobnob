@@ -49,7 +49,7 @@ final class Departure implements Plumbing.Listening {
         endWhenOver();
     }
 
-    /// Closes the socket in the normal way, so that the system still hands over what the listener has not read yet.
+    /// Closes the socket in the normal way, so that a listener that is silent can still read what waits for it. One that talks on may lose that, as with any socket.
     private void endWhenOver() {
         if (hasGuestLeft && isAllPassedOn && !hasListenerFinished) Closing.quietly(socket);
     }

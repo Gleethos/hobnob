@@ -90,7 +90,7 @@ An answer that is still coming, such as a stream of events, and a WebSocket keep
 answer with the status 503, and the host has not heard of it. An app that has closed its side looks as if it was still waiting, but clients keep their side open, so after a second
 without a word from the host, others may have its place. Hobnob takes a socket for used when it does not understand the answers on it, such as those of HTTP/1.0.
 
-When a guest on the fast way leaves a stream before the end, the host gives the app's listener everything that the guest has sent, and then ends its socket to it. A web server that has nothing to say for the moment would otherwise not notice.
+When a guest on the fast way leaves a stream before the end, the host gives the app's listener everything that the guest has sent, and then ends its socket to it. A web server that has nothing to say for the moment would otherwise not notice. A listener that takes nothing for 30 seconds is cut off. As with any socket, an app that has to be sure that everything has arrived waits for an answer before it closes.
 
 Sockets that have not said the password yet do not count, and are closed after 5 seconds. Up to 1024 of them can wait. When another one comes, the
 one that has waited for the longest time is closed, so that another program cannot keep the app out.
