@@ -5,10 +5,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /// Joins a local socket and a stream to another device, so that what goes into one comes out of the other.
 final class Plumbing {
+
+    /// Enough for a thread to find out that its write has failed. Whoever only reads slowly may keep a write waiting for
+    /// longer, and that is no failure.
+    private static final Duration TIME_TO_NOTICE = Duration.ofMillis(500);
 
     private Plumbing() {}
 
@@ -24,17 +30,19 @@ final class Plumbing {
     ///
     /// @param sending how to copy what the local side sends
     static void join(Socket local, DuplexStream remote, Copying sending, Background background) throws IOException, InterruptedException {
-        var isLocalSideGone = new AtomicBoolean();
+        var toLocal = new LocalOutput(local);
         Thread sender = background.start("sender", () -> {
             try {
                 sending.copy(local.getInputStream(), tellingWhenNotTaken(remote.output()));
                 // The system tells only one of the two directions of a socket that it was cut off. The other one just ends.
-                if (isLocalSideGone.get()) throw new EOFException("the local side was cut off");
+                if (toLocal.isGone()) throw new EOFException("the local side was cut off");
                 handOver(remote::finishOutput);
             } catch (NotTaken refused) {
                 // The other side may still be answering, such as a web server that refuses a file that is too
                 // large. So only this direction ends.
                 stopReading(local);
+            } catch (InterruptedException closing) {
+                Thread.currentThread().interrupt();
             } catch (IOException broken) {
                 // The local side was cut off, or sent something that cannot be passed on.
                 Closing.quietly(local);
@@ -42,11 +50,10 @@ final class Plumbing {
             }
         });
         try {
-            remote.input().transferTo(tellingWhenNotTaken(local.getOutputStream()));
+            remote.input().transferTo(toLocal);
             local.shutdownOutput();
         } catch (NotTaken gone) {
             // What the local side said before it left, such as why it refuses that file, may still be on its way.
-            isLocalSideGone.set(true);
             sender.join();
             remote.close();
             throw gone;
@@ -79,6 +86,36 @@ final class Plumbing {
             @Override public void write(int one) throws IOException { handOver(() -> output.write(one)); }
             @Override public void write(byte[] from, int offset, int length) throws IOException { handOver(() -> output.write(from, offset, length)); }
         };
+    }
+
+    /// What the other device sends, on its way to the local side.
+    private static final class LocalOutput extends OutputStream {
+
+        private final Socket local;
+        private final ReentrantLock writing = new ReentrantLock();
+        private volatile boolean isGone = false;
+
+        LocalOutput(Socket local) { this.local = local; }
+
+        @Override public void write(int one) throws IOException { write(new byte[]{(byte) one}, 0, 1); }
+
+        @Override public void write(byte[] from, int offset, int length) throws IOException {
+            writing.lock();
+            try {
+                local.getOutputStream().write(from, offset, length);
+            } catch (IOException failed) {
+                isGone = true;
+                throw new NotTaken(failed);
+            } finally {
+                writing.unlock();
+            }
+        }
+
+        /// Whether a write has failed. When one is going on, this waits for a moment, as it may be about to fail.
+        boolean isGone() throws InterruptedException {
+            if (writing.tryLock(TIME_TO_NOTICE.toMillis(), TimeUnit.MILLISECONDS)) writing.unlock();
+            return isGone;
+        }
     }
 
     private static void stopReading(Socket local) {

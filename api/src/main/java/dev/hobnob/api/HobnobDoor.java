@@ -40,7 +40,7 @@ public sealed interface HobnobDoor {
     ///
     /// The app may finish sending on a socket, with `shutdownOutput()`, and still read what the host has to say, and the
     /// other way round. A socket that ends normally has brought everything that the other side sent. When it was cut
-    /// off before that, because the connection broke, it ends with an error.
+    /// off before that, because the connection broke or the program at the other end broke it off, it ends with an error.
     ///
     /// @param address  where to open a socket to
     /// @param password what the app sends first on each socket, as [#greeting()] has it

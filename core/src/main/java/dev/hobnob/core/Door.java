@@ -3,23 +3,24 @@ package dev.hobnob.core;
 import dev.hobnob.api.HobnobDoor;
 import dev.hobnob.api.HobnobProtocol;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.time.Duration;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Semaphore;
 
 /// The guest's side: a local server socket, each of whose connections becomes a stream to the host.
 /// It never sends anything twice: when a stream breaks, the app's socket ends.
 final class Door implements AutoCloseable {
 
-    private static final int SOCKETS = 16;
     private static final int STRANGERS = 64;
     private static final Duration TIME_FOR_PASSWORD = Duration.ofSeconds(5);
 
@@ -29,9 +30,9 @@ final class Door implements AutoCloseable {
     private final DoorPassword password = DoorPassword.random();
     private final ServerSocket entry;
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
-    /// For sockets of which nobody knows yet whether they are the app's, so that others cannot use up its places.
-    private final Semaphore freeForStrangers = new Semaphore(STRANGERS);
-    private final Semaphore freeForApp = new Semaphore(SOCKETS);
+    /// The sockets that have not said the password yet, the oldest one first. Nobody knows whether they are the app's.
+    private final Set<Socket> strangers = new LinkedHashSet<>();
+    private final DoorPlaces places = new DoorPlaces();
 
     /// Opens a door to `link`, which belongs to the door from then on.
     Door(Link link, HobnobProtocol protocol, Background background) throws IOException {
@@ -59,8 +60,26 @@ final class Door implements AutoCloseable {
             } catch (IOException closed) {
                 return;
             }
-            if (freeForStrangers.tryAcquire()) background.start("door-socket", () -> receive(socket));
-            else Closing.cutOff(socket, protocol);
+            welcome(socket);
+            background.start("door-socket", () -> receive(socket));
+        }
+    }
+
+    /// When there are too many strangers, the one that has been silent for the longest time has to go. If the newest one had to, a program that
+    /// opens sockets and says nothing would keep the app out.
+    private void welcome(Socket socket) {
+        synchronized (strangers) {
+            strangers.add(socket);
+            if (strangers.size() <= STRANGERS) return;
+            Socket oldest = strangers.iterator().next();
+            strangers.remove(oldest);
+            Closing.cutOff(oldest, protocol);
+        }
+    }
+
+    private void isNoStranger(Socket socket) {
+        synchronized (strangers) {
+            strangers.remove(socket);
         }
     }
 
@@ -73,13 +92,10 @@ final class Door implements AutoCloseable {
                 firstLine = FirstLine.read(socket, TIME_FOR_PASSWORD);
                 requirePassword(firstLine);
             } finally {
-                freeForStrangers.release();
+                isNoStranger(socket);
             }
-            if (!freeForApp.tryAcquire()) throw new IOException("the app has too many sockets open");
-            try {
-                lead(socket, firstLine);
-            } finally {
-                freeForApp.release();
+            try (var place = places.take()) {
+                lead(socket, firstLine, place);
             }
         } catch (IOException broken) {
             Closing.cutOff(socket, protocol);
@@ -100,13 +116,37 @@ final class Door implements AutoCloseable {
     }
 
     /// The host hears of a socket only now that the password was right.
-    private void lead(Socket socket, String firstLine) throws IOException, InterruptedException {
+    private void lead(Socket socket, String firstLine, DoorPlaces.Place place) throws IOException, InterruptedException {
         try (DuplexStream stream = link.open()) {
-            Plumbing.join(socket, stream, switch (protocol.traffic()) {
-                case HTTP -> (app, host) -> new HttpRequests(password, app, host).passOn(firstLine);
-                case BYTES -> InputStream::transferTo;
+            Plumbing.join(socket, new Noticed(stream, place::isHeardOf), (app, host) -> {
+                switch (protocol.traffic()) {
+                    case HTTP -> new HttpRequests(password, app, host).passOn(firstLine);
+                    case BYTES -> app.transferTo(host);
+                }
+                place.onlyWaits(() -> {
+                    Closing.cutOff(socket, protocol);
+                    Closing.quietly(stream);
+                });
             }, background);
         }
+    }
+
+    /// A stream that tells each time that the host said something.
+    private record Noticed(DuplexStream stream, Runnable whenHeardOf) implements DuplexStream {
+
+        @Override public InputStream input() throws IOException {
+            return new FilterInputStream(stream.input()) {
+                @Override public int read(byte[] into, int offset, int length) throws IOException {
+                    int read = super.read(into, offset, length);
+                    whenHeardOf.run();
+                    return read;
+                }
+            };
+        }
+
+        @Override public OutputStream output() throws IOException { return stream.output(); }
+        @Override public void finishOutput() throws IOException { stream.finishOutput(); }
+        @Override public void close() { stream.close(); }
     }
 
     @Override public void close() {

@@ -68,7 +68,11 @@ guest's app → door → [ way ] → bridge → host's listener
 door has a random password of 144 bits, which only the guest's app knows. The host hears nothing of a socket that does not begin with it. With an
 HTTP protocol, the password is the first part of the path. Hobnob takes it out of the path and the headers of each request, where a browser
 repeats it as the `Referer`, so neither the host's web server nor its logs see it. For the same reason it leaves out a client's offer to go on with HTTP/2 on the same
-socket. Up to 16 sockets of the app can be open at a time. Sockets that have not said the password yet do not count, and are closed after 5 seconds.
+socket. Up to 16 sockets of the app can be open at a time. One on which the app has finished sending counts for as long as the host may still
+answer. When the app needs a place for another one, the host has to have said nothing on it for 30 seconds before Hobnob ends it.
+
+Sockets that have not said the password yet do not count, and are closed after 5 seconds. Up to 64 of them can wait. When another one comes, the
+one that has waited for the longest time is closed, so that another program cannot keep the app out.
 
 **The bridge** opens a socket to the host's own listener for each stream. For guests of the fast way,
 that socket comes from an address such as `127.1.0.1`, a different one for each guest, so a listener can tell them

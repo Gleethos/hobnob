@@ -111,6 +111,29 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
             readAll(socket) == requests('/')
     }
 
+    def 'The host does not learn the password of the door from the page that a browser came from'() {
+        reportInfo """
+            When somebody clicks on a link, a browser tells the web server in the header `Referer` on which page the link was. The address of that page
+            has the password of the door in it, and web servers like to write this header into their logs. So Hobnob takes the
+            password out there too.
+        """
+        given: 'a host with a server that sends back what it got, once the guest has finished'
+            var mirror = closedLater(new TcpServer({ Socket socket -> socket.outputStream.write(socket.inputStream.readAllBytes()) }))
+            var host = open(HobnobPeerSecret.random(), RECIPES)
+            startHosting(host, HobnobListeners.at(mirror.address))
+        and: 'a guest with a socket to the port of its door'
+            var guest = open(HobnobPeerSecret.random(), RECIPES)
+            var door = ((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Http).base()
+            var socket = closedLater(new Socket(door.host, door.port))
+            socket.soTimeout = 10_000
+
+        when: 'a browser on the page `/soup` asks for `/cake`'
+            sayAndFinish(socket, "GET ${door.path}cake HTTP/1.1\r\nHost: ${door.authority}\r\nReferer: ${door}soup\r\n\r\n")
+
+        then: 'the server sees both pages, but not the password'
+            readAll(socket) == "GET /cake HTTP/1.1\r\nHost: ${door.authority}\r\nReferer: http://${door.authority}/soup\r\n\r\n"
+    }
+
     @Rollup
     def 'A request that is unusual but allowed gets through: #what'() {
         reportInfo """
@@ -137,14 +160,16 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
             'a body with a length of 0'         | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nContent-Length: 0\r\n\r\n" }                               || 'POST /cake'
             'a header with 100,000 characters'  | { "GET ${it}cake HTTP/1.1\r\nHost: door\r\nCookie: ${'x' * 100_000}\r\n\r\n" }                         || 'GET /cake'
             'a body in an empty list of chunks' | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n" }              || 'POST /cake'
+            'a header without a value'          | { "GET ${it}cake HTTP/1.1\r\nHost: door\r\nX-Odd:\r\n\r\n" }                                       || 'GET /cake'
             'an offer of HTTP/2, with a body'   | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nUpgrade: h2c\r\nContent-Length: 2\r\n\r\nhi" }             || 'POST /cake: hi'
     }
 
     @Rollup
     def 'A request that makes no sense ends the socket, so that nobody waits for an answer: #what'() {
         reportInfo """
-            When a client says something that is not HTTP, Hobnob cannot know where its next request begins, and whether the password is in there. So
-            it passes on nothing more, and closes the socket right away. The app sees that something is wrong with its request.
+            When a client says something that is not HTTP, Hobnob cannot know where its next request begins, and whether the password is in there. The same
+            goes for a request that says two things about its length, as the web server may believe the other one. So
+            Hobnob passes on nothing more, and closes the socket right away. The app sees that something is wrong with its request.
         """
         given: 'an app with one socket to the port of the door'
             var socket = closedLater(new Socket(base.host, base.port))
@@ -162,6 +187,10 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
             'a length that is not a number'        | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nContent-Length: many\r\n\r\n" }
             'a length below zero'                  | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nContent-Length: -1\r\n\r\n" }
             'a chunk whose length is not a number' | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nTransfer-Encoding: chunked\r\n\r\nmany\r\n" }
+            'two lengths that differ'              | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nhi!" }
+            'both a length and chunks'             | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n" }
+            'a body that is compressed on the way' | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n" }
+            'a header that goes on in a new line'  | { "GET ${it}cake HTTP/1.1\r\nHost: door\r\nCookie: a\r\n b\r\n\r\n" }
             'no version'                           | { "GET ${it}cake\r\n\r\n" }
             'no path'                              | { 'GET\r\n\r\n' }
             'no method'                            | { " ${it}cake HTTP/1.1\r\n\r\n" }

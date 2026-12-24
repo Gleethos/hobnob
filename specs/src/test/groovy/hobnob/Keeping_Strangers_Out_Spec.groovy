@@ -194,10 +194,10 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             server.callers.empty
     }
 
-    def 'No more than 64 sockets can wait at the door without having said the password'() {
+    def 'A program that fills the door with silent sockets does not keep the app out'() {
         reportInfo """
-            A program that opens sockets as fast as it can would otherwise use up the memory of the app. When 64 wait, Hobnob closes each further one at once. That
-            includes those of the app itself, but only until the others are closed after 5 seconds.
+            A program that opens sockets as fast as it can would otherwise use up the memory of the app. So only 64 can wait there without having
+            said the password. When another one comes, the one that has waited for the longest time has to go, as the new one may be the app's.
         """
         given: 'a guest that is connected to a host'
             var host = open(HobnobPeerSecret.random(), CHESS)
@@ -213,12 +213,10 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
         then: 'soon 36 of them are over, and 64 are not'
             soon.eventually { assert sockets.count { it == null || isOver(it) } == 36 }
 
-        and: 'some seconds later the app gets in'
-            soon.eventually {
-                var socket = enter(door)
-                sayAndFinish(socket, 'finally')
-                assert readUntilItEnds(socket) == 'FINALLY'
-            }
+        and: 'the app gets in at once, although all these are still there'
+            var socket = enter(door)
+            sayAndFinish(socket, 'finally')
+            readUntilItEnds(socket) == 'FINALLY'
     }
 
     def 'Somebody who comes in on the slow way and says nothing is sent away after 15 seconds'() {

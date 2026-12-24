@@ -6,9 +6,13 @@ import dev.hobnob.api.HobnobPeerSecret
 import dev.hobnob.api.HobnobListeners
 import dev.hobnob.api.HobnobDoor
 import dev.hobnob.api.HobnobWay
+import org.spockframework.runtime.model.parallel.ExecutionMode
+import spock.lang.Execution
 import spock.lang.Narrative
 import spock.lang.Subject
 import spock.lang.Title
+
+import java.util.concurrent.CountDownLatch
 
 @Title('Staying connected in silence')
 @Narrative('''
@@ -19,6 +23,7 @@ But a host has room for only 16 guests on the fast way. When all places are take
 keep others out.
 ''')
 @Subject(Hobnob)
+@Execution(ExecutionMode.CONCURRENT)
 class Staying_Connected_In_Silence_Spec extends HobnobSpecification {
 
     def 'A silent guest stays connected, until somebody else needs its place'() {
@@ -57,5 +62,36 @@ class Staying_Connected_In_Silence_Spec extends HobnobSpecification {
         and: 'one of those who never said anything has lost its connection, and the others have not'
             soon.eventually { assert guests.count(isConnected) == 15 }
             isConnected(guests.first())
+    }
+
+    def 'An app can go on opening sockets, also when the server of the host never closes any'() {
+        reportInfo """
+            16 sockets of an app can lead to one host at a time. When the app closes one, the server of the host hears that there is nothing more
+            to come, and closes it too, as nearly every server does. This one does not. Hobnob cannot tell a socket
+            that the app has closed from one on which it still waits for an answer. So it keeps both, and when the app needs a place for a new socket, it
+            ends one on which the host has said nothing for 30 seconds.
+        """
+        given: 'a host with a server that answers whoever says "chess?", and otherwise says nothing and does nothing'
+            var over = new CountDownLatch(1)
+            var server = closedLater(new TcpServer({ Socket guest ->
+                if (new String(guest.inputStream.readNBytes(6), 'UTF-8') == 'chess?') guest.outputStream.write('Yes!'.bytes)
+                else over.await()
+            }))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
+            var door = (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
+
+        when: 'the app of the guest opens 16 sockets, says something else on each, and closes them'
+            16.times { enter(door).withCloseable { say(it, 'soccer') } }
+        and: 'it opens another one 31 seconds later'
+            Thread.sleep(31_000)
+            var socket = enter(door)
+            say(socket, 'chess?')
+
+        then: 'it gets its answer'
+            readAll(socket) == 'Yes!'
+
+        cleanup:
+            over.countDown()
     }
 }

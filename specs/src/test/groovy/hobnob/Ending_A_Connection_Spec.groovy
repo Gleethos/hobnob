@@ -130,6 +130,33 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             'host'  | 'guest'
     }
 
+    def 'A server that crashes while a guest sends it a large file is not taken for one that has finished'() {
+        reportInfo """
+            Programs often crash because of what they are given. The app of the guest has sent its file and waits for an answer. If its
+            socket ended normally, it would think that the server had nothing to say, and that all is well.
+        """
+        given: 'a server that takes nothing of what it is sent, and crashes after a moment, when much of it is on its way'
+            var server = closedLater(new TcpServer({ Socket socket ->
+                Thread.sleep(500)
+                socket.setSoLinger(true, 0)
+            }))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var socket = enter((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
+
+        when: 'the app of the guest sends 4 megabytes, and then reads the answer'
+            socket.outputStream.write(new byte[4 * 1024 * 1024])
+            readAll(socket)
+
+        then: 'reading fails, and not because it waited for too long'
+            var failed = thrown(IOException)
+            !(failed instanceof SocketTimeoutException)
+
+        where: 'the two directions of a socket race each other, so this is tried several times'
+            run << (1..10)
+    }
+
     def 'A guest that lost its connection gets a new one from the same host'() {
         reportInfo """
             Ada opens her app again. She is the same peer as before, because her app kept her secret. Ben's app tells its Hobnob to
