@@ -1,5 +1,193 @@
+![Ada's laptop shows a QR code, Ben's phone scans it, and the two are connected: on the fast way, or on the slow one](docs/images/hobnob.svg)
+
 # Hobnob
 
-Connects two devices directly, wherever they are, without a server of your own.
+> **to hobnob**: to spend time talking with somebody in a friendly way
 
-Being set up. See [docs](docs).
+Hobnob is a Java library that connects two devices, wherever they are, with nothing but a short text that one shows to the
+other. There is no server to run, no domain name to buy and no account to make. What the two say to each other
+is encrypted from one device to the other, always.
+
+```java
+// Ada's app has a server socket on her own device, as any program can have one. She lets others come to it:
+var ada = HobnobCore.open(Settings.of(Identity.random(), Protocol.bytes("my-chess/1")));
+ada.tell(new Command.StartHosting(Listeners.at(new InetSocketAddress("127.0.0.1", 5000))));
+String forQrCode = ada.state().self().text(); // such as "lou2olijaglqtf7vtvvnnyf7sk5c5qswoeaih2mc3yvfpeqbadaq"
+```
+
+```java
+// Ben's app reads the QR code, and connects:
+var ben = HobnobCore.open(Settings.of(Identity.random(), Protocol.bytes("my-chess/1")));
+ben.tell(new Command.Connect(new PeerId(fromQrCode)));
+```
+
+A moment later, Ben's app has an address on *his own* device, and a socket that it opens there comes out at Ada's server
+socket.
+
+## Why
+
+![The usual way takes a server with a domain name, a certificate and a bill. With Hobnob, the two devices talk to each other](docs/images/without-a-server.svg)
+
+Two people sit in the same city, or the same room, and want their computers to talk. Both computers could easily do that.
+But the internet has become a place where this takes a third computer in the middle: rented, named, certified, updated and paid
+for, or owned by a company that has its own plans with what passes through it. So the small things do not get made: the
+game for one evening, the chat for one family, the tool that shows on your phone what runs on your machine at home.
+
+Hobnob is for those. A device makes itself an identity, shows it to a friend, and that is all the administration there is.
+
+The ideas behind it:
+
+- **It should just connect.** When the network blocks the fast way, Hobnob takes a slow one that was made to get
+  through. An app has no switch for that, and needs none.
+- **Nothing to get wrong.** Encryption cannot be turned off or forgotten. A guest reaches the peer it asked for, or nobody.
+- **It stays out of the way.** The apps speak through ordinary sockets, with any protocol and any library. Nothing in the
+  API says which technology carries them, so that can change without changing an app.
+- **Everything is a value.** What an app gives to Hobnob and gets from it never changes under its hands. One interface with four
+  methods is the only thing that does.
+
+## How to use it
+
+Hobnob needs Java 25 or later. It is not in Maven Central yet. `./gradlew publishToMavenLocal` puts it into the repository on your
+own computer, and then a project can use it with Gradle:
+
+```kotlin
+repositories { mavenLocal(); mavenCentral() }
+dependencies { implementation("dev.hobnob:hobnob-core:0.1.0") }
+```
+
+### One interface
+
+| A `Hobnob` …                 | … does this                                                                       |
+|------------------------------|-----------------------------------------------------------------------------------|
+| `tell(command)`              | `StartHosting`, `StopHosting`, `Connect` or `Disconnect`. It does not wait.        |
+| `state()`                    | says everything there is to know now, as one value                                 |
+| `watch(whenChanged)`         | calls you when there is something new in the state                                 |
+| `close()`                    | ends all of it, and leaves nothing behind                                          |
+
+### Being a guest
+
+The state has a `Connection` for each host that the app wants to be connected to. This is how an app can show it to
+a person, and what it can do next:
+
+```java
+static String describe(Connection connection) {
+    return switch (connection) {
+        case Connection.Connecting(Way trying) when trying == Way.FAST -> "Connecting...";
+        case Connection.Connecting _ -> "This network makes it difficult. Trying another way...";
+        case Connection.Connected(LocalDoor door, Way way) -> way == Way.FAST ? "Connected" : "Connected, but slow";
+        case Connection.Unreachable _ -> "There is nobody. Is the other app open?";
+        case Connection.Lost _ -> "The connection broke off.";
+    };
+}
+```
+
+```java
+ben.watch(() -> ben.state().connectionTo(host).ifPresent(connection -> show(describe(connection))));
+```
+
+Once it is connected, there is a `LocalDoor`, and the app opens as many sockets to it as it likes:
+
+```java
+static Socket enter(LocalDoor.Bytes door) throws IOException {
+    var socket = new Socket(door.address().getAddress(), door.address().getPort());
+    socket.getOutputStream().write(door.greeting()); // Other programs on this device do not know it.
+    return socket;                                   // From here on, this is a socket to the host's app.
+}
+```
+
+### Speaking HTTP
+
+If the host has a web server, choose `Protocol.http("my-recipes/1")` on both sides. The door is then a web address for the HTTP client
+that you use anyway. WebSocket works too.
+
+```java
+static HttpRequest soup(LocalDoor.Http door) { return HttpRequest.newBuilder(door.base().resolve("soup")).build(); }
+```
+
+### Staying the same peer
+
+`Identity.random()` makes a new peer each time. To be found under the same QR code tomorrow, keep the 32 bytes of
+`identity.secret()` where you would keep a password, and use `Identity.ofSecret(bytes)`.
+
+### Getting through difficult networks
+
+The slow way needs a program that you ship with your app. [How Hobnob works](docs/HOW-IT-WORKS.md#where-to-get-the-program) says where to get
+it. Tell Hobnob where it is, and forget about it:
+
+```java
+Settings.of(identity, protocol).withSlowWayProgram(Path.of("/opt/my-chess/slow-way/tor"))
+```
+
+### Trying it out without the internet
+
+Both peers can live in a small world on one device, also with obstacles in it. This is how Hobnob's own specifications
+work, and yours can, too:
+
+```java
+var world = Network.onThisDevice(directory);
+var ada = HobnobCore.open(settingsOfAda.withNetwork(world));
+var benInAHotel = HobnobCore.open(settingsOfBen.withNetwork(world.with(Network.Obstacle.FAST_WAY_BLOCKED)));
+```
+
+## How it works
+
+![Ben's app opens a socket to the door on his own device. Hobnob carries it, encrypted, to the listener on Ada's device](docs/images/through-the-door.svg)
+
+The text that Ada shows is her **peer id**, a public key. It is an address and a proof in one: whoever answers has to show that they
+have the secret key that belongs to it, so nobody can pretend to be Ada.
+
+Hobnob first tries the **fast way**, which leads straight from device to device when the networks allow it, and through a relay that cannot read
+anything when they do not. Behind it is [Iroh](https://www.iroh.computer). If there is no answer within three seconds, it tries the
+**slow way**, which gets through many networks that block the fast one, but takes its time. Behind that is [Tor](https://www.torproject.org).
+
+You need no server of your own, but Hobnob does need the internet, and the public servers of these two projects, which
+help the devices to find each other. They see that two devices talk, but not what they say.
+
+More about this, about what an attacker can and cannot do, and about the limits is in **[How Hobnob works](docs/HOW-IT-WORKS.md)**.
+
+## What to know before you rely on it
+
+- Hobnob is young. Its API may still change, and nobody from outside has examined its security.
+- Whoever knows a peer id can connect to it. A host that is not for everybody asks its guests for a password or a token. The
+  [specifications](specs/src/test/groovy/hobnob/Hosting_Guests_Spec.groovy) show how.
+- When a connection is lost, the app decides whether to connect again.
+- It runs on Linux (x64 and ARM), Windows (x64) and macOS (ARM). So far it has been tested on Linux x64 only. On macOS, hosting works only on the slow way
+  for now. Android is not supported yet.
+
+## Learn more from the specifications
+
+Hobnob's tests are written to be read. Each one tells what somebody wants to do, why, and what happens, and all of them use Hobnob
+as an app does. `./gradlew test` runs them and makes a report, in `specs/build/spock-reports/index.html`. A good order to read them:
+
+1. [Connecting two devices](specs/src/test/groovy/hobnob/Connecting_Two_Devices_Spec.groovy)
+2. [Falling back to the slow way](specs/src/test/groovy/hobnob/Falling_Back_To_The_Slow_Way_Spec.groovy)
+3. [Hosting guests](specs/src/test/groovy/hobnob/Hosting_Guests_Spec.groovy)
+4. [Following the state](specs/src/test/groovy/hobnob/Following_The_State_Spec.groovy)
+5. [Ending a connection, and losing one](specs/src/test/groovy/hobnob/Ending_A_Connection_Spec.groovy)
+6. [Staying connected in silence](specs/src/test/groovy/hobnob/Staying_Connected_In_Silence_Spec.groovy)
+7. [Being the same peer again](specs/src/test/groovy/hobnob/Being_The_Same_Peer_Again_Spec.groovy)
+8. [Keeping strangers out](specs/src/test/groovy/hobnob/Keeping_Strangers_Out_Spec.groovy)
+9. [Speaking HTTP through the door](specs/src/test/groovy/hobnob/Speaking_Http_Through_The_Door_Spec.groovy)
+10. [Choosing the settings](specs/src/test/groovy/hobnob/Choosing_The_Settings_Spec.groovy)
+11. [Running the program for the slow way](specs/src/test/groovy/hobnob/Running_The_Slow_Ways_Program_Spec.groovy)
+12. [Connecting over the internet](specs/src/test/groovy/hobnob/Connecting_Over_The_Internet_Spec.groovy)
+13. [The shape of the code](specs/src/test/groovy/hobnob/The_Shape_Of_The_Code_Spec.groovy)
+
+## Working on Hobnob
+
+```
+./gradlew build                      compiles, checks and runs the specifications, without the internet
+./gradlew :specs:internetTest        connects two peers over the real internet, on both ways
+./gradlew test coverage -Pcoverage   shows which code the specifications run
+```
+
+The first build downloads the program for the slow way, for Linux, and checks that it is the right one. On other systems the few
+scenarios that need it are skipped.
+
+## Where it comes from
+
+Hobnob began as the "meeting point" between two projects: Natter, an app to talk to AI agents, and oillamp, which gives
+such agents a computer of their own to work on. Both had one half of it. Hobnob is the whole, for everybody.
+
+It stands on the shoulders of [Iroh](https://www.iroh.computer) and [Tor](https://www.torproject.org), and uses
+[Sprouts](https://github.com/globaltcad/sprouts) for its collections. It is under the [MIT license](LICENSE).
