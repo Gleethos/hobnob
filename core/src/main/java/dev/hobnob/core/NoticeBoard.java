@@ -14,6 +14,8 @@ import java.util.List;
 /// @param way       tells the notes for this way from those for others
 record NoticeBoard(Path directory, String way) {
 
+    private static final int MOST_BYTES = 4096;
+
     /// Puts up the note of `host`, until the result is closed.
     AutoCloseable put(PeerId host, List<String> addresses) throws IOException {
         Files.createDirectories(directory);
@@ -32,10 +34,11 @@ record NoticeBoard(Path directory, String way) {
         };
     }
 
-    /// The addresses in the note of `host`; none when there is no note.
+    /// The addresses in the note of `host`; none when there is no note, or something that is too large to be one.
     List<String> read(PeerId host) {
         try {
-            return Files.readAllLines(noteOf(host));
+            Path note = noteOf(host);
+            return Files.size(note) > MOST_BYTES ? List.of() : Files.readAllLines(note);
         } catch (IOException none) {
             return List.of();
         }

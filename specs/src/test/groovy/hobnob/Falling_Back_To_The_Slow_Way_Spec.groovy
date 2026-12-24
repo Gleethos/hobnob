@@ -7,13 +7,17 @@ import dev.hobnob.api.Identity
 import dev.hobnob.api.Listeners
 import dev.hobnob.api.LocalDoor
 import dev.hobnob.api.Network.Obstacle
+import dev.hobnob.api.Patience
 import dev.hobnob.api.PeerId
 import dev.hobnob.api.Way
 import dev.hobnob.api.Trouble
 import spock.lang.Narrative
+import spock.lang.Rollup
 import spock.lang.Subject
 import spock.lang.Title
 
+import java.nio.file.Files
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -45,7 +49,7 @@ class Falling_Back_To_The_Slow_Way_Spec extends HobnobSpecification {
             var host = open(Identity.random(), CHESS)
             startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
         and: 'a guest in a network that blocks the fast way'
-            var guest = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), IMPATIENT)
+            var guest = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), SOON_ON_THE_SLOW_WAY)
 
         when: 'the guest connects'
             var connection = connect(guest, host.state().self())
@@ -86,7 +90,7 @@ class Falling_Back_To_The_Slow_Way_Spec extends HobnobSpecification {
         given: 'a host, and a guest in a network that blocks the fast way'
             var host = open(Identity.random(), CHESS)
             startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
-            var guest = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), IMPATIENT)
+            var guest = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), SOON_ON_THE_SLOW_WAY)
         and: 'an app that writes down each connection that it sees in the state of the guest'
             var seen = new CopyOnWriteArrayList<Connection>()
             guest.watch { guest.state().connectionTo(host.state().self()).ifPresent { seen.addIfAbsent(it) } }
@@ -163,6 +167,37 @@ class Falling_Back_To_The_Slow_Way_Spec extends HobnobSpecification {
         then: 'both ways failed'
             connection.fastWay().kind() == Trouble.Kind.FAILED
             connection.slowWay().kind() == Trouble.Kind.FAILED
+    }
+
+    @Rollup
+    def 'A note on the notice board that makes no sense leads nowhere: #what'() {
+        reportInfo """
+            The notice board of `Network.onThisDevice` is a directory to which everybody on the device may write, and a test may put anything there.
+            Whatever it is, the app is told that the host is unreachable, and its other connections go on.
+        """
+        given: 'a guest that is connected to a host'
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var guest = open(Identity.random(), CHESS, thisDevice, new Patience(Duration.ofSeconds(2), Duration.ofSeconds(1)))
+            var connection = connect(guest, host.state().self())
+        and: 'a peer id under which there are notes with #what'
+            var nobody = Identity.random().peerId()
+            Files.list(noticeBoard).withCloseable { it.toList() }.each { note ->
+                Files.write(note.resolveSibling(note.fileName.toString().replace(host.state().self().text(), nobody.text())), content() as byte[])
+            }
+
+        expect: 'that nobody is reached under that peer id, and that the guest is still connected to the host'
+            connect(guest, nobody) instanceof Connection.Unreachable
+            guest.state().connectionTo(host.state().self()).get() == connection
+
+        where:
+            what                       | content
+            'nothing in them'          | { [] }
+            'words'                    | { 'hello\nworld\n'.bytes }
+            'bytes that are no text'   | { [0, -1, -2, 200, 10, 7] }
+            'a port that cannot exist' | { '127.0.0.1:99999\n'.bytes }
+            'a port where nobody is'   | { '127.0.0.1:9\n'.bytes }
+            'millions of addresses'    | { ('127.0.0.1:9\n' * 2_000_000).bytes }
     }
 
     def 'Hobnob tries again when it is told to, and not by itself'() {
