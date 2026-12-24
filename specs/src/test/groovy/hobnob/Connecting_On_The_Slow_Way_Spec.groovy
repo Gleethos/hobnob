@@ -199,6 +199,7 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
         where:
             when                          | protocol | use                                    | then
             'to go on with an old socket' | CHESS    | { s, d -> s.say(s.enter(d), 'hello') } | { d -> }
+            'to wait for a page'          | RECIPES  | { s, d -> s.say(s.closedLater(new Socket(d.base().host, d.base().port)), "GET ${d.base().path}soup HTTP/1.1\r\n\r\n") } | { d -> }
             'to open a new socket'        | RECIPES  | { s, d -> }                            | { d -> say(new Socket(d.base().host, d.base().port), "GET ${d.base().path}soup HTTP/1.1\r\n\r\n") }
     }
 

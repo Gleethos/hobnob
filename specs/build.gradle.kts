@@ -78,6 +78,28 @@ val internetTest = tasks.register<Test>("internetTest") {
     outputs.upToDateWhen { false }
 }
 
+// The scenarios in which two devices connect, with the slim jar for this platform in place of the libraries that are in it.
+val platformJar = when (System.getProperty("os.name") to processor) {
+    ("Linux" to "x86_64") -> "linuxX64"
+    ("Linux" to "aarch64") -> "linuxArm64"
+    else -> null
+}
+if (platformJar != null) {
+    val slim = project(":platforms").layout.buildDirectory.file("libs").map { it.asFile }
+    val platformJarTest = tasks.register<Test>("platformJarTest") {
+        description = "Connects two peers with nothing but the slim jar for this platform."
+        group = "verification"
+        dependsOn(":platforms:$platformJar")
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        val packed = Regex("(hobnob-api|hobnob-core|iroh|jna)-[0-9.]+\\.jar")
+        val classifier = if (platformJar == "linuxX64") "linux-x64" else "linux-arm64"
+        classpath = sourceSets.test.get().runtimeClasspath.filter { !packed.matches(it.name) && !it.path.matches(Regex(".*/(api|core)/build/classes/.*")) } +
+            files(slim.map { it.resolve("hobnob-${project.version}-$classifier.jar") })
+        filter { includeTestsMatching("*Connecting_Two_Devices_Spec") }
+    }
+    tasks.check { dependsOn(platformJarTest) }
+}
+
 // Coverage, opt-in: the scenarios are here, and what they test is in `api` and `core`.
 jacoco { toolVersion = "0.8.16" }
 tasks.withType<Test>().configureEach {

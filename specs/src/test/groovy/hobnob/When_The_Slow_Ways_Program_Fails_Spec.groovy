@@ -120,6 +120,27 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
             soon.eventually { assert slowWayInto(peer).why().kind() == HobnobTrouble.Kind.FAILED }
     }
 
+    def 'What the program has written is deleted when the app closes its peer'() {
+        reportInfo """
+            Hobnob gives the program an empty directory for temporary files. There, the program keeps a few megabytes that it has learned
+            about its network. An app that runs every day would fill the device with them.
+        """
+        given: 'a host whose program tells which directory it got, and has written something into it'
+            var secret = HobnobPeerSecret.random()
+            var note = noticeBoard.resolve('where')
+            var program = closedLater(new StandInProgram(noticeBoard, secret.peerId(), "echo a lot > \"\$directory/learned\"; echo \"\$directory\" > '$note'"))
+            var peer = open(withProgram(program.path, secret))
+            startHosting(peer, HobnobListeners.at(closedLater(TcpServer.silent()).address), [HobnobWay.SLOW])
+            var directory = new File(note.toFile().text.strip())
+            assert new File(directory, 'learned').exists()
+
+        when: 'the app closes its peer'
+            peer.close()
+
+        then: 'the directory is gone'
+            !directory.exists()
+    }
+
     def 'A program that does not want to end is ended all the same'() {
         reportInfo """
             Usually the program ends when it is asked to. One that hangs may not listen any more. Hobnob gives it 2 seconds, and then has the system end it. After `close()`

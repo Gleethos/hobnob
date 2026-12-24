@@ -21,6 +21,8 @@ final class HttpAnswers {
     private static final Pattern LENGTH = Pattern.compile("[0-9]{1,18}");
     private static final Pattern CHUNK_LENGTH = Pattern.compile("([0-9a-fA-F]{1,15})\\s*(;.*)?");
 
+    private static final Pattern CLOSE = Pattern.compile("(?i)(^|[\\s,])close($|[\\s,])");
+
     private final Runnable whenUnused;
     private final Queue<String> unansweredMethods = new ArrayDeque<>();
     private boolean isAsking = false;
@@ -32,6 +34,7 @@ final class HttpAnswers {
     private int status = 0;
     private long length = -1;
     private boolean isInChunks = false;
+    private boolean isLast = false;
 
     HttpAnswers(Runnable whenUnused) { this.whenUnused = whenUnused; }
 
@@ -47,8 +50,17 @@ final class HttpAnswers {
         tellWhenUnused();
     }
 
+    /// Whether a request has begun and is not complete yet.
+    synchronized boolean isBeingAsked() { return isAsking; }
+
     /// The client goes on in another protocol.
     synchronized void isSomethingElse() { next = Next.ANYTHING; }
+
+    /// The client wants the socket to end after the answer, and may wait for that. So the socket stays used until it does.
+    synchronized void isAskedForTheLastTime() { isLast = true; }
+
+    /// Whether a header `Connection` with this value says that the socket ends after the answer (RFC 9112, section 9.6).
+    private static boolean isClosing(String value) { return CLOSE.matcher(value).find(); }
 
     /// Everything that was heard has got to the client.
     synchronized void isDelivered() {
@@ -58,7 +70,7 @@ final class HttpAnswers {
 
     private void tellWhenUnused() {
         boolean isBetweenAnswers = next == Next.HEAD && status == 0 && line.size() == 0;
-        if (isBetweenAnswers && unansweredMethods.isEmpty() && !isAsking && isDelivered) whenUnused.run();
+        if (isBetweenAnswers && unansweredMethods.isEmpty() && !isAsking && !isLast && isDelivered) whenUnused.run();
     }
 
     /// The host says this, and it is on its way to the client.
@@ -126,6 +138,9 @@ final class HttpAnswers {
             case "content-length" -> {
                 if (LENGTH.matcher(value).matches()) length = Long.parseLong(value);
                 else next = Next.ANYTHING;
+            }
+            case "connection" -> {
+                if (isClosing(value)) isLast = true;
             }
             default -> { }
         }

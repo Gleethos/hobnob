@@ -17,6 +17,7 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 @Title('Asking for many pages at once')
 @Narrative('''
@@ -125,10 +126,12 @@ class Asking_For_Many_Pages_At_Once_Spec extends HobnobSpecification {
         """
         given: 'a web server that has a page, and then says only a part of its next answer for now'
             var goOn = new CountDownLatch(1)
+            var asked = new AtomicInteger()
             var server = closedLater(new TcpServer({ Socket socket ->
                 readHead(socket)
                 say(socket, PAGE)
                 readHead(socket)
+                asked.incrementAndGet()
                 say(socket, beginning)
                 goOn.await()
                 say(socket, rest)
@@ -141,6 +144,7 @@ class Asking_For_Many_Pages_At_Once_Spec extends HobnobSpecification {
 
         when: 'the app asks for something else on each of them, and wants one more socket'
             sockets.each { ask(door, 'GET', headers, it) }
+            soon.eventually { assert asked.get() == 16 }
             var heard = sockets.collect { read(it, beginning.length()) }
             var oneMore = ask(door, 'GET')
         and: 'some time goes by'
@@ -153,7 +157,7 @@ class Asking_For_Many_Pages_At_Once_Spec extends HobnobSpecification {
             goOn.countDown()
 
         then: 'the app gets all of the 16 answers, closes its sockets, and gets the page on the last one too'
-            [heard, sockets.collect { it.withCloseable { readAll(it) } }].transpose()*.join() == [beginning + rest] * 16
+            [heard, sockets.collect { it.withCloseable { read(it, rest.length()) } }].transpose()*.join() == [beginning + rest] * 16
             read(oneMore, PAGE.length()) == PAGE
 
         where:
@@ -167,6 +171,35 @@ class Asking_For_Many_Pages_At_Once_Spec extends HobnobSpecification {
             'there was only a hint so far'        | ''                     | 'HTTP/1.1 103 Early Hints\r\n\r\n'                                      | PAGE
             'it is a WebSocket'                   | 'Upgrade: websocket'   | 'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n'        | 'HTTP/1.1 is not spoken here'
             'the request itself is not complete'  | 'Content-Length: 1000' | PAGE                                                                    | ''
+    }
+
+    def 'A client may wait for the end of its socket when #who has said that there will be no other request'() {
+        reportInfo """
+            Simple clients read until the socket ends. With the header `Connection: close`, either side can say that this is going to happen after the answer.
+        """
+        given: 'a web server that ends each socket after one answer, once it is told to go on'
+            var goOn = new CountDownLatch(1)
+            var server = closedLater(new TcpServer({ Socket socket ->
+                readHead(socket)
+                goOn.await()
+                say(socket, answer)
+                Thread.sleep(300)
+            }))
+            var door = doorTo(server.address)
+
+        when: 'an app has more requests than there is room for'
+            var sockets = (1..40).collect { ask(door, 'GET', headers) }
+            soon.eventually { assert server.callers.size() == 16 }
+            goOn.countDown()
+
+        then: 'each socket ends after its answer, also while the app has not closed the ones before'
+            sockets.collect { readAll(it) } == [answer] * 40
+
+        where:
+            who              | headers                         | answer
+            'the client'     | 'Connection: close'             | PAGE
+            'the web server' | ''                              | PAGE.replace('Content', 'Connection: close\r\nContent')
+            'one of several' | 'connection: keep-alive, Close' | PAGE
     }
 
     def 'A client may send its next request before it has the answer to the last one, also when others wait for room'() {

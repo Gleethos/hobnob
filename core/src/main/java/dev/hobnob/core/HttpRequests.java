@@ -24,6 +24,7 @@ final class HttpRequests {
     private static final int MOST_BYTES_IN_HEAD = 1024 * 1024;
     private static final int MOST_LETTERS_IN_METHOD = 32;
     private static final Pattern OFFER_OF_HTTP2 = Pattern.compile("(?i)(upgrade:\\s*h2c|http2-settings:.*)\\s*");
+    private static final Pattern LAST_REQUEST = Pattern.compile("(?i)connection:(.*[\\s,])?close([\\s,].*)?\\s*");
     private static final Pattern LENGTH = Pattern.compile("[0-9]{1,18}");
     private static final Pattern CHUNK_LENGTH = Pattern.compile("[0-9a-fA-F]{1,15}");
 
@@ -80,6 +81,7 @@ final class HttpRequests {
             if (OFFER_OF_HTTP2.matcher(line).matches()) continue;
             if (line.startsWith(" ") || line.startsWith("\t")) throw new IOException("a header that goes on in the next line");
             head.write(password.takeOutOfHeader(line));
+            if (LAST_REQUEST.matcher(line).matches()) stream.isLast();
             body = bodyAccordingTo(line, body);
         }
         head.write(bytesOf("\r\n"));

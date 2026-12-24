@@ -7,4 +7,4 @@ pluginManagement {
 
 rootProject.name = "hobnob"
 
-include("api", "core", "specs")
+include("api", "core", "platforms", "specs")

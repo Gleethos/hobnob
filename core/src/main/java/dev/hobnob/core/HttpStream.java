@@ -40,6 +40,7 @@ final class HttpStream implements DuplexStream {
     /// What the latest request got.
     private @Nullable Lent lent = null;
     private boolean isFinished = false;
+    private volatile boolean hasHostEnded = false;
 
     HttpStream(Link link, DoorPlaces places) {
         this.link = link;
@@ -50,6 +51,7 @@ final class HttpStream implements DuplexStream {
     ///
     /// @throws NoPlace when others needed all places for too long
     void begin(String method) throws IOException, InterruptedException {
+        if (hasHostEnded) throw new IOException("the host has ended the socket");
         // From here on, nobody takes the socket for unused.
         answers.isAsked(method);
         Lent before = latest();
@@ -69,6 +71,9 @@ final class HttpStream implements DuplexStream {
 
     /// The request has been passed on completely.
     void end() { answers.isAskedCompletely(); }
+
+    /// The app wants its socket to end once this request is answered.
+    void isLast() { answers.isAskedForTheLastTime(); }
 
     /// The app goes on in another protocol, so that nobody knows any more when the socket is unused.
     void changeProtocol() { answers.isSomethingElse(); }
@@ -134,7 +139,13 @@ final class HttpStream implements DuplexStream {
                         from.place.isHeardOf();
                         answers.hear(into, offset, read);
                     }
-                    if (read >= 0 || !from.isReturned) return read;
+                    if (read >= 0) return read;
+                    if (from.isReturned) continue;
+                    // Nothing can be answered here any more, so others may have it, also when the app keeps its socket open. But the host
+                    // may still want the rest of what the app is sending.
+                    hasHostEnded = true;
+                    if (!answers.isBeingAsked()) from.giveBack();
+                    return read;
                 }
                 return -1;
             }
