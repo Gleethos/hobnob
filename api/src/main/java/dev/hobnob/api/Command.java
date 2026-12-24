@@ -28,7 +28,7 @@ public sealed interface Command {
     ///
     /// On the fast way there is room for 16 guests at a time. Further ones come in on the slow way. A guest that uses no
     /// stream may stay, as a person may be about to click on something, but when somebody else needs the place, it is let go: after 30
-    /// seconds if it never used one, and after 10 minutes otherwise. Its connection is then [Connection.Lost].
+    /// seconds if it never used one, and otherwise after 10 minutes in which nobody said anything. Its connection is then [Connection.Lost].
     ///
     /// Only one peer at a time can host with the same [Identity], on all devices together. With two, a guest gets
     /// to either of them.

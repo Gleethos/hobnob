@@ -13,11 +13,12 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /// Passes on what an HTTP/1.1 client sends on one socket, and takes the door's password out of the path of
-/// each request. It also leaves out the offer to go on with HTTP/2 on the same socket, which Java's client makes in its first request, as
+/// each request, and out of its headers, where a browser may repeat the path. It also leaves out the offer to go on with HTTP/2 on the same socket, which Java's client makes in its first request, as
 /// it could not find the password in there. Everything else stays as it is, byte for byte.
 ///
 /// Most clients send several requests on one socket. To find where the next one begins, this has to know where the
-/// one before ends, and so it reads the headers that say so (RFC 9112, section 6).
+/// one before ends, and so it reads the headers that say so (RFC 9112, section 6). Where they are ambiguous, the host's
+/// server might read them in another way, so such a request ends the socket.
 final class HttpRequests {
 
     private static final int MOST_BYTES_IN_HEAD = 1024 * 1024;
@@ -65,32 +66,40 @@ final class HttpRequests {
     private Body passOnHead(String requestLine) throws IOException {
         var head = new ByteArrayOutputStream();
         head.write(password.takeOutOfRequestLine(requestLine));
-        Body body = new Body.OfLength(0);
+        @Nullable Body body = null;
         for (String line = readLine(); !line.isBlank(); line = readLine()) {
             if (head.size() + line.length() > MOST_BYTES_IN_HEAD) throw new IOException("the head of the request is too long");
             if (OFFER_OF_HTTP2.matcher(line).matches()) continue;
-            head.write(bytesOf(line));
+            if (line.startsWith(" ") || line.startsWith("\t")) throw new IOException("a header that goes on in the next line");
+            head.write(password.takeOutOfHeader(line));
             body = bodyAccordingTo(line, body);
         }
         head.write(bytesOf("\r\n"));
         host.write(head.toByteArray());
-        return body;
+        return body == null ? new Body.OfLength(0) : body;
     }
 
-    /// @param known what the headers before said
-    private static Body bodyAccordingTo(String header, Body known) throws IOException {
+    /// @param known what the headers before said, or null if they said nothing
+    private static @Nullable Body bodyAccordingTo(String header, @Nullable Body known) throws IOException {
         int colon = header.indexOf(':');
         if (colon < 0) return known;
         String value = header.substring(colon + 1).strip().toLowerCase(Locale.ROOT);
-        return switch (header.substring(0, colon).toLowerCase(Locale.ROOT)) {
+        @Nullable Body body = switch (header.substring(0, colon).strip().toLowerCase(Locale.ROOT)) {
             case "upgrade" -> new Body.AnotherProtocol();
-            case "transfer-encoding" -> known instanceof Body.AnotherProtocol ? known : new Body.InChunks();
+            case "transfer-encoding" -> {
+                if (!value.equals("chunked")) throw new IOException("a body in a form that Hobnob does not know");
+                yield new Body.InChunks();
+            }
             case "content-length" -> {
                 if (!LENGTH.matcher(value).matches()) throw new IOException("not the length of a body");
-                yield known instanceof Body.OfLength ? new Body.OfLength(Long.parseLong(value)) : known;
+                yield new Body.OfLength(Long.parseLong(value));
             }
-            default -> known;
+            default -> null;
         };
+        if (body == null || body.equals(known)) return known;
+        if (known == null || body instanceof Body.AnotherProtocol) return body;
+        if (known instanceof Body.AnotherProtocol) return known;
+        throw new IOException("headers that contradict each other about the body");
     }
 
     /// Whether the client goes on with another request through this door, because the host has declined another

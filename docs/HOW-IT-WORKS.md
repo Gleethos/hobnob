@@ -30,8 +30,8 @@ whom and how much, but not what.
 The name of the app's `Protocol` is the ALPN of the connection. A guest with another one is turned away during the handshake.
 
 A host has room for 16 guests on this way. Further ones find no place, and come in on the slow way. When all places are taken,
-the host lets go of the guest that has been silent for the longest time, if that is 30 seconds without having used any stream, or 10 minutes since
-the last one. Otherwise nobody has to leave.
+the host lets go of the guest that has been silent for the longest time, if that is 30 seconds for one that never got as far as the
+app's listener, or 10 minutes for another. Otherwise nobody has to leave.
 
 The way in is `Ready` once the host is connected to one of the servers through which others find it. Hobnob checks that every 5 seconds.
 
@@ -43,7 +43,8 @@ which look like common TLS from the outside. That gets through many networks whi
 
 Tor is a program and not a library. Hobnob starts it with an empty configuration, in a temporary directory of its own,
 listening only on this device. It commands it through its control port, with a cookie from that directory. The
-program ends when Hobnob is closed, and by itself when the app's process is gone.
+program ends when Hobnob is closed, and by itself when the app's process is gone. An app that is killed leaves the temporary
+directory behind, which holds nothing of use any more.
 
 - A **host** runs it while it hosts, and has it make an onion service with port 80. If the program ends, it is started again after 10
   seconds. The way in is `Ready` once the program has a connection through the Tor network. It notices only after minutes when the device
@@ -65,13 +66,14 @@ guest's app → door → [ way ] → bridge → host's listener
 
 **The door** is a server socket on `127.0.0.1` of the guest's device. All programs on a device can connect to such a socket, so the
 door has a random password of 144 bits, which only the guest's app knows. The host hears nothing of a socket that does not begin with it. With an
-HTTP protocol, the password is the first part of the path. Hobnob takes it out of each request, so
-neither the host's web server nor its logs see it. For the same reason it leaves out a client's offer to go on with HTTP/2 on the same
+HTTP protocol, the password is the first part of the path. Hobnob takes it out of the path and the headers of each request, where a browser
+repeats it as the `Referer`, so neither the host's web server nor its logs see it. For the same reason it leaves out a client's offer to go on with HTTP/2 on the same
 socket. Up to 16 sockets of the app can be open at a time. Sockets that have not said the password yet do not count, and are closed after 5 seconds.
 
 **The bridge** opens a socket to the host's own listener for each stream. For guests of the fast way,
 that socket comes from an address such as `127.1.0.1`, a different one for each guest, so a listener can tell them
-apart and, for example, lock one out after too many wrong passwords. Guests of the slow way are anonymous. They all
+apart and, for example, lock one out after too many wrong passwords. Somebody who makes a new identity for each attempt gets a new address
+each time, so this helps against impatience, but not against a password that is short enough to guess. Guests of the slow way are anonymous. They all
 come from `127.0.0.1`, and a host can give them a listener of their own.
 
 ### What is sent
@@ -118,8 +120,10 @@ has only just begun to host. The times are those of `Patience.DEFAULT`.
 - **Someone who pretends to be the host** fails, as they do not have the secret key.
 - **Another program on the guest's device** can connect to the door, but does not get further without the password. A program that can read the memory
   of the app can do whatever the app can.
-- **Someone who knows a host's peer id** can connect to it. A peer id is an address and not a password: the
+- **Someone who knows a host's peer id** can connect to it, and take up places for as long as they keep using them. A peer id is an address and not a password: the
   host's app has to decide whom it lets do what, as every server on the internet has to.
+- **A web page of the host** that the guest's app shows in a browser can read its own address, and so the password of the door. That gives it nothing it does
+  not have: the door leads to its own host.
 - **Someone who gets the secret** of an identity *is* that peer from then on. Store it as you would store a password.
 
 ## Where it differs from Natter's and oillamp's own code
@@ -131,7 +135,7 @@ Hobnob was made from the code of these two, and does the same in the same order 
 | The guest's HTTP client must not use a socket twice                     | It may, as the password is taken out of every request                           |
 | After the fast way failed, up to a second went into closing it          | It is closed in the background while the slow way starts                        |
 | A lost connection showed when the next request failed                   | The state says `Lost` at once                                                   |
-| A guest that opens no stream for 30 seconds, or no *new* one for 10 minutes, is dropped | Only when a new guest needs its place, and never while one of its streams is open |
+| A guest that opens no stream for 30 seconds, or no *new* one for 10 minutes, is dropped | Only when a new guest needs its place |
 | All guests of the fast way share 32 streams                             | Each guest has 32                                                               |
 | When the list of guests is full, any of them is forgotten               | The one that was not seen for the longest time                                  |
 | A first stream on the slow way that was not used is used however old it is | After 10 seconds a new one is made, as web servers close idle sockets           |

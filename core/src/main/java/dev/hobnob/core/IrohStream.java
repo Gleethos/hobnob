@@ -3,12 +3,15 @@ package dev.hobnob.core;
 import computer.iroh.BiStream;
 import computer.iroh.RecvStream;
 import computer.iroh.SendStream;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.util.Arrays;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /// One of Iroh's streams, with its two directions as Java's streams of bytes.
 final class IrohStream implements DuplexStream {
@@ -16,11 +19,16 @@ final class IrohStream implements DuplexStream {
     private final BiStream stream;
     private final RecvStream receiving;
     private final SendStream sending;
+    private final Runnable whenUsed;
+    private final Set<IrohCall<?>> goingOn = ConcurrentHashMap.newKeySet();
+    private volatile boolean closed;
 
-    IrohStream(BiStream stream) {
+    /// @param whenUsed runs each time that something came through it, in either direction
+    IrohStream(BiStream stream, Runnable whenUsed) {
         this.stream = stream;
         this.receiving = stream.recv();
         this.sending = stream.send();
+        this.whenUsed = whenUsed;
     }
 
     @Override public InputStream input() {
@@ -32,8 +40,9 @@ final class IrohStream implements DuplexStream {
 
             @Override public int read(byte[] into, int offset, int length) throws IOException {
                 if (length == 0) return 0;
-                byte[] bytes = waitFor(() -> IrohCall.read(receiving, length));
-                if (bytes.length == 0) return -1;
+                byte @Nullable [] bytes = waitFor(() -> IrohCall.read(receiving, length));
+                if (bytes == null || bytes.length == 0) return -1;
+                whenUsed.run();
                 System.arraycopy(bytes, 0, into, offset, bytes.length);
                 return bytes.length;
             }
@@ -47,34 +56,40 @@ final class IrohStream implements DuplexStream {
             @Override public void write(byte[] from, int offset, int length) throws IOException {
                 if (length == 0) return;
                 byte[] bytes = Arrays.copyOfRange(from, offset, offset + length);
-                waitFor(() -> {
-                    IrohCall.await(continuation -> sending.writeAll(bytes, continuation));
-                    return bytes;
-                });
+                waitFor(() -> IrohCall.start(continuation -> sending.writeAll(bytes, continuation)));
+                whenUsed.run();
             }
         };
     }
 
-    @Override public void finishOutput() throws IOException {
-        waitFor(() -> {
-            IrohCall.await(sending::finish);
-            return sending;
-        });
-    }
+    @Override public void finishOutput() throws IOException { waitFor(() -> IrohCall.start(sending::finish)); }
 
+    /// Also ends every read and write that is still going on, with an exception.
     @Override public void close() {
+        closed = true;
+        goingOn.forEach(IrohCall::abandon);
         Closing.quietly(sending);
         Closing.quietly(receiving);
         Closing.quietly(stream);
     }
 
-    private interface Calling<T> {
-        T call() throws Exception;
+    private interface Starting<T> {
+        IrohCall<T> start() throws Exception;
     }
 
-    private static <T> T waitFor(Calling<T> calling) throws IOException {
+    private <T> @Nullable T waitFor(Starting<T> starting) throws IOException {
         try {
-            return calling.call();
+            IrohCall<T> call = starting.start();
+            goingOn.add(call);
+            try {
+                if (closed) call.abandon();
+                return call.await();
+            } catch (InterruptedException givenUp) {
+                call.abandon();
+                throw givenUp;
+            } finally {
+                goingOn.remove(call);
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new InterruptedIOException("interrupted");

@@ -17,9 +17,14 @@ public sealed interface LocalDoor {
     /// The door for a protocol that is [HTTP][Protocol.Traffic#HTTP].
     ///
     /// Any client for HTTP/1.1 and for WebSocket can use it, also one that sends several requests on one
-    /// socket. Hobnob takes the secret out of the path of each request, and an offer to go on with HTTP/2 out of its
-    /// headers, and changes nothing else. So the host sees the port of the door in the header `Host`, and a link in a page
+    /// socket. Hobnob takes the secret out of the path and the headers of each request, and leaves out an offer to go on
+    /// with HTTP/2, and changes nothing else. A request whose headers contradict each other about its length ends the socket.
+    ///
+    /// The host sees the port of the door in the header `Host`, and a link in a page
     /// that begins with `/` does not lead through the door.
+    ///
+    /// An app that opens this address in a browser should know that browsers keep addresses, and with them the secret, in their history,
+    /// and that a page of the host can read its own address. The secret is of no use once the connection has ended.
     ///
     /// The client keeps its side of the socket open until it has the answer, as all common clients do. On the slow way,
     /// a host cannot answer any more after `shutdownOutput()`.

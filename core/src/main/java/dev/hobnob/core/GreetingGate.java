@@ -38,7 +38,7 @@ final class GreetingGate implements AutoCloseable {
             }
             open.add(guest);
             if (entry.isClosed()) Closing.quietly(guest);
-            bridge.bring(DuplexStream.of(guest), entry.getInetAddress(), () -> open.remove(guest));
+            bridge.bring(DuplexStream.of(guest), entry.getInetAddress(), () -> {}, () -> open.remove(guest));
         }
     }
 

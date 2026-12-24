@@ -146,8 +146,8 @@ final class IrohEntrance implements Transport.Entrance {
     /// Goes on until the guest leaves, or has to.
     private void acceptStreams(Connection guest, GuestPlaces.Place place, InetAddress from) throws Exception {
         for (BiStream next; (next = IrohCall.<BiStream>await(guest::acceptBi)) != null; ) {
-            var stream = new IrohStream(next);
-            if (place.streamBegins()) bridge.bring(stream, from, place::streamEnds);
+            var stream = new IrohStream(next, place::isHeardOf);
+            if (place.streamBegins()) bridge.bring(stream, from, place::reachesListener, place::streamEnds);
             else stream.close();
         }
     }

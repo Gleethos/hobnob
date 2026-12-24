@@ -104,7 +104,7 @@ final class IrohTransport implements Transport {
         @Override public DuplexStream open() throws IOException, InterruptedException {
             try {
                 BiStream stream = IrohCall.await(connection::openBi, patience);
-                return StreamGreeting.begin(endpoints.protocol(), new IrohStream(Objects.requireNonNull(stream)));
+                return StreamGreeting.begin(endpoints.protocol(), new IrohStream(Objects.requireNonNull(stream), () -> {}));
             } catch (InterruptedException closing) {
                 throw closing;
             } catch (Exception failed) {

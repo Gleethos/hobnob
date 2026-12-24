@@ -14,6 +14,13 @@ import java.net.InetSocketAddress;
 /// - On the **slow way**, guests are anonymous: all of them come from `127.0.0.1`. What one of them does
 ///   wrong, any of them may have done.
 ///
+/// Two things to keep in mind. A guest that makes itself a new [Identity] gets a new address, so this slows down somebody who
+/// guesses, but only a password that is too long to guess keeps them out. And programs on this device come from `127.0.0.1`
+/// too, so that address is no reason to trust anybody.
+///
+/// They are IPv4 addresses because IPv6 has only one address for a device itself, which could not tell guests apart. This says
+/// nothing about the way between the devices, which uses both IPv4 and IPv6.
+///
 /// An app to which this makes no difference uses the same listener for both: [#at].
 ///
 /// @param fastWay where guests of the fast way are brought

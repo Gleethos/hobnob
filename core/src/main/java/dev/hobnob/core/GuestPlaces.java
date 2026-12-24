@@ -9,23 +9,24 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Set;
 
-/// The guests of the fast way that are in, for whom there is limited room. A quiet guest keeps its place until somebody
+/// The guests of the fast way that are in, for whom there is limited room. A silent guest keeps its place until somebody
 /// else needs it, as a person at the other end may be about to click on something.
 final class GuestPlaces {
 
     private static final int PLACES = 16;
     /// More than the 16 that a guest's door lets through, as the end of one may arrive after the beginning of the next.
     private static final int STREAMS_OF_ONE_GUEST = 32;
-    private static final Duration KEPT_WITHOUT_ANY_STREAM = Duration.ofSeconds(30);
-    private static final Duration KEPT_AFTER_LAST_STREAM = Duration.ofMinutes(10);
+    /// How long a guest may be silent that never got as far as the app's listener.
+    private static final Duration PATIENCE_WITH_STRANGERS = Duration.ofSeconds(30);
+    private static final Duration PATIENCE_WITH_OTHERS = Duration.ofMinutes(10);
 
     private final Set<Place> taken = new HashSet<>(); // Guarded by this.
 
-    /// A place for one more guest, or null when there is none. Lets go of the quietest guest when it has to.
+    /// A place for one more guest, or null when there is none. Lets go of the one that has been silent for the longest time when it has to.
     synchronized @Nullable Place take() {
         if (taken.size() == PLACES) {
             long now = System.nanoTime();
-            taken.stream().filter(place -> place.isFreeForOthers(now)).max(Comparator.comparingLong(place -> place.quietNanos(now)))
+            taken.stream().filter(place -> place.isFreeForOthers(now)).min(Comparator.comparingLong(place -> place.lastHeardOf - now))
                     .ifPresent(Place::leave);
         }
         if (taken.size() == PLACES) return null;
@@ -36,13 +37,13 @@ final class GuestPlaces {
 
     synchronized void close() { Set.copyOf(taken).forEach(Place::leave); }
 
-    /// Where one guest is, from its first packet until it leaves. Everything in it is guarded by the [GuestPlaces].
+    /// Where one guest is, from its first packet until it leaves. What changes in it is guarded by the [GuestPlaces].
     final class Place {
 
         private @Nullable Connection guest;
         private int openStreams = 0;
-        private boolean wasEverUsed = false;
-        private long quietSinceNanos = System.nanoTime();
+        private boolean isStranger = true;
+        private volatile long lastHeardOf = System.nanoTime();
 
         /// The guest is through the door. False when it has lost its place in the meantime.
         boolean seat(Connection guest) {
@@ -57,17 +58,24 @@ final class GuestPlaces {
             synchronized (GuestPlaces.this) {
                 if (openStreams == STREAMS_OF_ONE_GUEST) return false;
                 openStreams++;
-                wasEverUsed = true;
                 return true;
+            }
+        }
+
+        void reachesListener() {
+            synchronized (GuestPlaces.this) {
+                isStranger = false;
             }
         }
 
         void streamEnds() {
             synchronized (GuestPlaces.this) {
                 openStreams--;
-                quietSinceNanos = System.nanoTime();
             }
         }
+
+        /// Something came through one of its streams, in either direction.
+        void isHeardOf() { lastHeardOf = System.nanoTime(); }
 
         /// Ends the connection of the guest, which hears of it at once.
         void leave() {
@@ -82,10 +90,8 @@ final class GuestPlaces {
             }
         }
 
-        private long quietNanos(long now) { return openStreams > 0 ? 0 : now - quietSinceNanos; }
-
         private boolean isFreeForOthers(long now) {
-            return guest != null && quietNanos(now) >= (wasEverUsed ? KEPT_AFTER_LAST_STREAM : KEPT_WITHOUT_ANY_STREAM).toNanos();
+            return guest != null && now - lastHeardOf >= (isStranger ? PATIENCE_WITH_STRANGERS : PATIENCE_WITH_OTHERS).toNanos();
         }
     }
 }

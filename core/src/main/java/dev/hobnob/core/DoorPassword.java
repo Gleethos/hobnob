@@ -42,6 +42,9 @@ record DoorPassword(String text) {
         return forHost.getBytes(StandardCharsets.ISO_8859_1);
     }
 
+    /// Turns `Referer: http://127.0.0.1:40123/<password>/soup` into `Referer: http://127.0.0.1:40123/soup`.
+    byte[] takeOutOfHeader(String line) { return line.replace(pathPrefix(), "/").getBytes(StandardCharsets.ISO_8859_1); }
+
     /// Takes the same time wherever the first difference is, so that nobody can guess it bit by bit.
     private static boolean isSame(String one, String other) {
         return MessageDigest.isEqual(one.getBytes(StandardCharsets.ISO_8859_1), other.getBytes(StandardCharsets.ISO_8859_1));

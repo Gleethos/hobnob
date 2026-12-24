@@ -9,11 +9,14 @@ import kotlin.coroutines.CoroutineContext;
 import kotlin.coroutines.EmptyCoroutineContext;
 import kotlin.coroutines.intrinsics.IntrinsicsKt;
 import kotlin.jvm.functions.Function2;
+import kotlinx.coroutines.Job;
+import kotlinx.coroutines.JobKt;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -26,8 +29,12 @@ import java.util.concurrent.TimeoutException;
 final class IrohCall<T> {
 
     private final CompletableFuture<@Nullable T> result;
+    private final Job job;
 
-    private IrohCall(CompletableFuture<@Nullable T> result) { this.result = result; }
+    private IrohCall(CompletableFuture<@Nullable T> result, Job job) {
+        this.result = result;
+        this.job = job;
+    }
 
     /// One of Iroh's functions, given all but its last argument.
     @FunctionalInterface
@@ -38,19 +45,23 @@ final class IrohCall<T> {
     @SuppressWarnings("unchecked")
     static <T> IrohCall<T> start(Suspending<T> function) throws Exception {
         var result = new CompletableFuture<@Nullable T>();
+        var job = JobKt.Job((Job) null);
+        CoroutineContext context = OnVirtualThreads.INSTANCE.plus(job);
         Object immediate = function.call(new Continuation<T>() {
-            @Override public CoroutineContext getContext() { return OnVirtualThreads.INSTANCE; }
+            @Override public CoroutineContext getContext() { return context; }
             @Override public void resumeWith(Object outcome) {
                 try {
                     ResultKt.throwOnFailure(outcome);
                     result.complete((T) outcome);
                 } catch (Throwable failed) {
                     result.completeExceptionally(failed);
+                } finally {
+                    job.complete();
                 }
             }
         });
         if (!IntrinsicsKt.getCOROUTINE_SUSPENDED().equals(immediate)) result.complete((T) immediate);
-        return new IrohCall<>(result);
+        return new IrohCall<>(result, job);
     }
 
     /// Starts `function` and waits for its result, but gives up on it after `atMost`.
@@ -92,9 +103,10 @@ final class IrohCall<T> {
         }
     }
 
-    /// Nobody waits for the result any more. When it comes after all, it is closed if it can be, as it
-    /// may be a connection.
+    /// Ends the call, if it still goes on. Whoever waits for it gets an exception, and Iroh lets go of what the call
+    /// was about. When there is a result after all, it is closed if it can be, as it may be a connection.
     void abandon() {
+        job.cancel((CancellationException) null);
         var _ = result.whenComplete((late, failed) -> {
             if (late instanceof AutoCloseable resource) Closing.quietly(resource);
         });
@@ -126,8 +138,8 @@ final class IrohCall<T> {
     }
 
     /// Up to `most` bytes from `stream`, as soon as there are some; none at its end.
-    static byte[] read(RecvStream stream, int most) throws Exception {
-        byte[] bytes = IrohCall.<byte[]>await(continuation -> {
+    static IrohCall<byte[]> read(RecvStream stream, int most) throws Exception {
+        return IrohCall.<byte[]>start(continuation -> {
             try {
                 return READ.invoke(stream, most, continuation);
             } catch (InvocationTargetException failed) {
@@ -135,7 +147,6 @@ final class IrohCall<T> {
                 throw failed;
             }
         });
-        return bytes == null ? new byte[0] : bytes;
     }
 
     /// Has Iroh's results handed over on a virtual thread each. They come on a thread of Iroh's own, which must

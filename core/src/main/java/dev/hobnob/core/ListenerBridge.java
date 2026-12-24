@@ -35,9 +35,10 @@ final class ListenerBridge implements AutoCloseable {
     /// Brings `stream` to the listener in the background, and closes it at the end. When there are too
     /// many already, it is closed at once.
     ///
-    /// @param from  the local address that the listener sees as the guest's
-    /// @param ended runs once the stream is closed
-    void bring(DuplexStream stream, InetAddress from, Runnable ended) {
+    /// @param from    the local address that the listener sees as the guest's
+    /// @param reached runs once the listener has taken it
+    /// @param ended   runs once the stream is closed
+    void bring(DuplexStream stream, InetAddress from, Runnable reached, Runnable ended) {
         if (!free.tryAcquire()) {
             stream.close();
             ended.run();
@@ -45,7 +46,7 @@ final class ListenerBridge implements AutoCloseable {
         }
         background.start("guest-stream", () -> {
             try (stream) {
-                join(stream, from);
+                join(stream, from, reached);
             } catch (IOException broken) {
                 // The guest sees its stream end.
             } catch (InterruptedException closing) {
@@ -57,8 +58,16 @@ final class ListenerBridge implements AutoCloseable {
         });
     }
 
-    private void join(DuplexStream stream, InetAddress from) throws IOException, InterruptedException {
-        Thread impatience = background.start("impatience", () -> closeWithoutGreeting(stream));
+    private void join(DuplexStream stream, InetAddress from, Runnable reached) throws IOException, InterruptedException {
+        // So that somebody who opens streams and says nothing cannot take the places of all others.
+        Thread impatience = background.start("impatience", () -> {
+            try {
+                Thread.sleep(TIME_FOR_GREETING);
+                stream.close();
+            } catch (InterruptedException greeted) {
+                // It came in time.
+            }
+        });
         DuplexStream greeted;
         try {
             greeted = StreamGreeting.answer(protocol, stream);
@@ -66,27 +75,18 @@ final class ListenerBridge implements AutoCloseable {
             impatience.interrupt();
         }
         try (greeted) {
-            joinWithListener(greeted, from);
+            joinWithListener(greeted, from, reached);
         }
     }
 
-    /// So that somebody who opens streams and says nothing cannot take the places of all others.
-    private static void closeWithoutGreeting(DuplexStream stream) {
-        try {
-            Thread.sleep(TIME_FOR_GREETING);
-            stream.close();
-        } catch (InterruptedException greeted) {
-            // It came in time.
-        }
-    }
-
-    private void joinWithListener(DuplexStream stream, InetAddress from) throws IOException, InterruptedException {
+    private void joinWithListener(DuplexStream stream, InetAddress from, Runnable reached) throws IOException, InterruptedException {
         try (var socket = new Socket()) {
             open.add(socket);
             try {
                 if (closed) return;
                 socket.bind(new InetSocketAddress(from, 0));
                 socket.connect(listener, MILLIS_TO_CONNECT);
+                reached.run();
                 Plumbing.join(socket, stream, InputStream::transferTo, background);
             } catch (IOException | InterruptedException broken) {
                 Closing.cutOff(socket, protocol);
