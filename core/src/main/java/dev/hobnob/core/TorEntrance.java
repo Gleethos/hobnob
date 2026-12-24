@@ -71,7 +71,7 @@ final class TorEntrance implements Transport.Entrance {
             };
         } catch (TorProblem problem) {
             return problem.trouble();
-        } catch (IOException | UnsupportedOperationException failed) {
+        } catch (IOException | RuntimeException failed) {
             return new Trouble(Trouble.Kind.FAILED, "Tor could not be started: " + TorProblem.reason(failed));
         }
     }

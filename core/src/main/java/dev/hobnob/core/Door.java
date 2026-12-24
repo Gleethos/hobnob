@@ -5,7 +5,6 @@ import dev.hobnob.api.Protocol;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -104,19 +103,9 @@ final class Door implements AutoCloseable {
     private void lead(Socket socket, String firstLine) throws IOException, InterruptedException {
         try (DuplexStream stream = link.open()) {
             Plumbing.join(socket, stream, switch (protocol.traffic()) {
-                case HTTP -> (app, host) -> passOnRequests(firstLine, app, host, socket);
+                case HTTP -> (app, host) -> new HttpRequests(password, app, host).passOn(firstLine);
                 case BYTES -> InputStream::transferTo;
             }, background);
-        }
-    }
-
-    private void passOnRequests(String firstLine, InputStream app, OutputStream host, Socket socket) throws IOException {
-        try {
-            new HttpRequests(password, app, host).passOn(firstLine);
-        } catch (DoorPassword.Missing notForThisDoor) {
-            // A later request did not go through the door's address. Nobody would ever answer it.
-            Closing.quietly(socket);
-            throw notForThisDoor;
         }
     }
 

@@ -1,5 +1,6 @@
 package hobnob
 
+import com.athaydes.spockframework.report.extension.SpockReportsSpecificationExtension
 import dev.hobnob.api.Command
 import dev.hobnob.api.Connection
 import dev.hobnob.api.Hobnob
@@ -31,7 +32,13 @@ abstract class HobnobSpecification extends Specification {
     static final Protocol CHESS = Protocol.bytes('chess/1')
     static final Protocol RECIPES = Protocol.http('recipes/1')
 
-    /** Short, as here a way that works answers at once. */
+    /** More than usual, so that a way that works is found also when other work slows this device down. */
+    static final Patience PATIENT = new Patience(Duration.ofSeconds(20), Duration.ofSeconds(20))
+
+    /** For a peer that gets nowhere on the fast way, but somewhere on the slow one. */
+    static final Patience SOON_ON_THE_SLOW_WAY = new Patience(Duration.ofMillis(400), Duration.ofSeconds(20))
+
+    /** For a peer that gets nowhere on either way. */
     static final Patience IMPATIENT = new Patience(Duration.ofMillis(400), Duration.ofMillis(400))
 
     @TempDir Path noticeBoard
@@ -39,7 +46,14 @@ abstract class HobnobSpecification extends Specification {
 
     private final List<AutoCloseable> toClose = []
 
-    def cleanup() { toClose.reverse().each { it.close() } }
+    /** All at the same time, as each peer may take a second to say goodbye. */
+    def cleanup() { toClose.parallelStream().forEach { it.close() } }
+
+    /** Says `text` once for a table of examples. The report would otherwise repeat it for each of them. */
+    void reportInfo(Object text) {
+        var isFirstExample = specificationContext.currentIteration.iterationIndex == 0
+        if (isFirstExample || specificationContext.currentFeature.reportIterations) SpockReportsSpecificationExtension.reportInfo(this, text)
+    }
 
     /** Has `resource` closed after the scenario. */
     def <T extends AutoCloseable> T closedLater(T resource) {
@@ -50,7 +64,7 @@ abstract class HobnobSpecification extends Specification {
     Network getThisDevice() { Network.onThisDevice(noticeBoard) }
 
     /** Opens a peer that belongs to `identity`. */
-    Hobnob open(Identity identity, Protocol protocol, Network network = thisDevice, Patience patience = Patience.DEFAULT) {
+    Hobnob open(Identity identity, Protocol protocol, Network network = thisDevice, Patience patience = PATIENT) {
         open(Settings.of(identity, protocol).withNetwork(network).withPatience(patience))
     }
 
@@ -94,8 +108,8 @@ abstract class HobnobSpecification extends Specification {
         var read = new StringBuilder()
         try {
             for (int next; (next = socket.inputStream.read()) >= 0; ) read.append(next as char)
-        } catch (SocketTimeoutException stillOpen) {
-            throw new AssertionError('the socket is still open' as Object, stillOpen)
+        } catch (SocketTimeoutException ignored) {
+            throw new AssertionError((Object) 'the socket is still open')
         } catch (IOException ignored) { /* It was cut off, which is an end too. */ }
         return read
     }

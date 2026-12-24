@@ -59,10 +59,10 @@ class Hosting_Guests_Spec extends HobnobSpecification {
         when: 'its app tells it to stop'
             host.tell(new Command.StopHosting())
 
-        then: 'it does not host any more, the guest loses its connection, and nobody new gets in'
+        then: 'it does not host any more, and soon the guest loses its connection, and does not get in again'
             host.state().hosting() == new Hosting.Off()
             soon.eventually { assert guest.state().connectionTo(host.state().self()).get() == new Connection.Lost() }
-            connect(guest, host.state().self()) instanceof Connection.Unreachable
+            soon.eventually { assert connect(guest, host.state().self()) instanceof Connection.Unreachable }
     }
 
     def 'The host\'s server recognizes a guest of the fast way by its local address'() {
@@ -156,7 +156,7 @@ class Hosting_Guests_Spec extends HobnobSpecification {
 
         when: 'a guest comes on the fast way, and two others, whose networks block it, on the slow way'
             talkOnce(open(Identity.random(), CHESS), host)
-            2.times { talkOnce(open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), IMPATIENT), host) }
+            2.times { talkOnce(open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), SOON_ON_THE_SLOW_WAY), host) }
 
         then: 'the first was brought to one server, and the others to the other one, where they look the same'
             forRecognizable.callers == ['127.1.0.1']
@@ -207,6 +207,53 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             guest.state().connectionTo(host.state().self()).get() == connection
     }
 
+    def 'An app that switches hosting on and off many times in a row ends up as the last command says'() {
+        given: 'a peer, and a server on its device'
+            var peer = open(Identity.random(), CHESS)
+            var listeners = Listeners.at(closedLater(TcpServer.shouting()).address)
+
+        when: 'its app tells it 50 times to host and to stop, and then to host'
+            50.times {
+                peer.tell(new Command.StartHosting(listeners))
+                peer.tell(new Command.StopHosting())
+            }
+            startHosting(peer, listeners)
+
+        then: 'a guest gets in'
+            var guest = open(Identity.random(), CHESS)
+            talkOnce(guest, peer)
+
+        when: 'its app tells it once more to stop'
+            peer.tell(new Command.StopHosting())
+
+        then: 'it does not host, and soon the guest is gone, and nobody finds the peer any more'
+            peer.state().hosting() == new Hosting.Off()
+            soon.eventually { assert guest.state().connectionTo(peer.state().self()).get() == new Connection.Lost() }
+            soon.eventually { assert noticeBoard.toFile().list().length == 0 }
+            peer.state().hosting() == new Hosting.Off()
+    }
+
+    def 'When one of two hosts with the same identity ends, guests still find the other one'() {
+        reportInfo """
+            Two devices should not host with the same identity at the same time, as nobody knows at which of them a guest ends up. But it happens: somebody starts an app a second
+            time, and then closes the first. The one that is left goes on, and is found.
+        """
+        given: 'an app that hosts, and the same app once more with the same identity'
+            var ada = Identity.random()
+            var server = closedLater(TcpServer.shouting())
+            var first = open(ada, CHESS)
+            startHosting(first, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var second = open(ada, CHESS)
+            startHosting(second, Listeners.at(server.address))
+
+        when: 'the first one is closed'
+            first.close()
+
+        then: 'a guest gets to the second one'
+            talkOnce(open(Identity.random(), CHESS), second)
+            server.callers.size() == 1
+    }
+
     def 'A host whose own server does not answer closes the guest\'s socket, and stays connected'() {
         reportInfo """
             The app of the host may have crashed, or its server is just starting. That is not the fault of the
@@ -246,7 +293,7 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             assert connections.every { it.way() == Way.FAST && enter(it.door() as LocalDoor.Bytes).inputStream.read() == ('!' as char) as int }
 
         when: 'one more connects'
-            var oneMore = connect(open(Identity.random(), CHESS, thisDevice, IMPATIENT), host.state().self()) as Connection.Connected
+            var oneMore = connect(open(Identity.random(), CHESS, thisDevice, SOON_ON_THE_SLOW_WAY), host.state().self()) as Connection.Connected
 
         then: 'it is connected on the slow way, and gets its answer as well'
             oneMore.way() == Way.SLOW

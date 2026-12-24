@@ -12,39 +12,47 @@ final class Reception {
 
     private final Listeners listeners;
     private final BiConsumer<Reception, UnaryOperator<Hosting.On>> report;
-    private State state = new State.New(); // Guarded by this.
+    private State state; // Guarded by this.
 
     private sealed interface State {
-        record New() implements State {}
+        /// @param before the one that this one follows, and which may still be open
+        record New(@Nullable Reception before) implements State {}
         record Open(Transport.Entrance fastWay, Transport.Entrance slowWay) implements State {}
         record Closed() implements State {}
     }
 
+    /// @param before the hosting that this one follows, if there was any
     /// @param report hears each time that one of the ways in changes, and how that changes the [Hosting.On]
-    Reception(Listeners listeners, BiConsumer<Reception, UnaryOperator<Hosting.On>> report) {
+    Reception(Listeners listeners, @Nullable Reception before, BiConsumer<Reception, UnaryOperator<Hosting.On>> report) {
         this.listeners = listeners;
+        this.state = new State.New(before);
         this.report = report;
     }
 
-    /// Opens both ways in, but only after `before` is closed, as both are under the same identity. Does
+    /// Opens both ways in, but only after the hosting before is closed, as both are under the same identity. Does
     /// nothing when this was closed already.
-    void openAfter(@Nullable Reception before, Transports transports) {
+    synchronized void open(Transports transports) {
+        if (!(state instanceof State.New(var before))) return;
         if (before != null) before.close();
-        synchronized (this) {
-            if (!(state instanceof State.New)) return;
-            state = new State.Open(
-                    transports.fast().letGuestsIn(listeners.fastWay(),
-                            readiness -> report.accept(this, now -> new Hosting.On(now.listeners(), readiness, now.slowWay()))),
-                    transports.slow().letGuestsIn(listeners.slowWay(),
-                            readiness -> report.accept(this, now -> new Hosting.On(now.listeners(), now.fastWay(), readiness))));
-        }
+        state = new State.Open(
+                transports.fast().letGuestsIn(listeners.fastWay(),
+                        readiness -> report.accept(this, now -> new Hosting.On(now.listeners(), readiness, now.slowWay()))),
+                transports.slow().letGuestsIn(listeners.slowWay(),
+                        readiness -> report.accept(this, now -> new Hosting.On(now.listeners(), now.fastWay(), readiness))));
     }
 
-    /// Closes both ways in. Whoever calls this waits until no guest comes in any more, also when somebody else closes it.
+    /// Closes both ways in, and those of the hosting before if they still are open. Whoever calls this waits until no
+    /// guest comes in any more, also when somebody else closes it.
     synchronized void close() {
-        if (state instanceof State.Open(var fastWay, var slowWay)) {
-            fastWay.close();
-            slowWay.close();
+        switch (state) {
+            case State.New(var before) -> {
+                if (before != null) before.close();
+            }
+            case State.Open(var fastWay, var slowWay) -> {
+                fastWay.close();
+                slowWay.close();
+            }
+            case State.Closed() -> {}
         }
         state = new State.Closed();
     }

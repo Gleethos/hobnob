@@ -18,6 +18,9 @@ import spock.lang.Narrative
 import spock.lang.Subject
 import spock.lang.Title
 
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
 @Title('Connecting two devices')
 @Narrative('''
 Two people want their devices to talk to each other: to play a game, to chat, or to look at something
@@ -143,6 +146,23 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
             readAll(fromBen) == 'HELLO ADA'
     }
 
+    def 'A peer can be its own guest'() {
+        reportInfo """
+            Somebody who tries out a chat app has no friend yet who uses it, and writes to their own peer id. The app does not have to treat
+            that in any special way.
+        """
+        given: 'a peer that hosts a program which answers in uppercase'
+            var peer = open(Identity.random(), CHESS)
+            startHosting(peer, Listeners.at(closedLater(TcpServer.shouting()).address))
+
+        when: 'it connects to its own peer id, and says something through the door'
+            var socket = enter((connect(peer, peer.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
+            sayAndFinish(socket, 'note to self')
+
+        then: 'it gets the answer'
+            readAll(socket) == 'NOTE TO SELF'
+    }
+
     def 'Several guests are connected to one host, and each gets its own answers'() {
         reportInfo """
             A quiz in a living room: one device is the host, its peer id is on the screen as a QR code, and
@@ -210,6 +230,70 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
 
         then: 'each answer came before the next line was sent'
             heard == ['good morning, too', 'nice to see you, too', 'good night, too']
+    }
+
+    def 'The server may finish first, and still hear what the guest has to say'() {
+        reportInfo """
+            Finishing means "I have said everything", and not "I am leaving". Each side does it when it is ready, with `shutdownOutput()`.
+            Here the server of the host asks a question and finishes, and then waits for the answer.
+        """
+        given: 'a server that asks a question, finishes, and then listens'
+            var heard = new LinkedBlockingQueue<String>()
+            var server = closedLater(new TcpServer({ Socket socket ->
+                sayAndFinish(socket, 'Your name?')
+                heard << readAll(socket)
+            }))
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(server.address))
+
+        when: 'a guest reads until the server has finished, and only then says something'
+            var guest = open(Identity.random(), CHESS)
+            var socket = enter((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
+            var question = readAll(socket)
+            sayAndFinish(socket, 'Ben')
+
+        then: 'both understood each other'
+            question == 'Your name?'
+            heard.poll(10, TimeUnit.SECONDS) == 'Ben'
+    }
+
+    def 'A socket from which nobody reads does not hold up the others, and loses nothing'() {
+        reportInfo """
+            A phone downloads 15 films and pauses all of them. The server of the host cannot send any more on these sockets, as
+            on any socket from which nobody reads. The 16th socket, on which somebody chats, goes on as if nothing was. When the first film is played
+            again, the rest of it comes, and not a byte is missing.
+        """
+        given: 'a host with a server that sends 20 megabytes to whoever says "film", and otherwise repeats what was said'
+            byte[] film = new byte[20 * 1024 * 1024]
+            new Random(7).nextBytes(film)
+            var server = closedLater(new TcpServer({ Socket socket ->
+                var wish = socket.inputStream.newReader('UTF-8').readLine()
+                socket.outputStream.write(wish == 'film' ? film : wish.bytes)
+            }))
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(server.address))
+        and: 'a guest that wants the film on 15 sockets, and reads the first bytes on each and then no more'
+            var guest = open(Identity.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var paused = (1..15).collect { enter(door) }
+            paused.each { say(it, 'film\n') }
+            var beginnings = paused.collect { it.inputStream.readNBytes(1000) }
+
+        when: 'it says something on another socket'
+            var chat = enter(door)
+            say(chat, 'still there?\n')
+
+        then: 'it gets its answer'
+            readAll(chat) == 'still there?'
+
+        when: 'it goes on with the first film'
+            var watched = new ByteArrayOutputStream()
+            watched.write(beginnings.first())
+            paused.first().inputStream.transferTo(watched)
+            var isComplete = Arrays.equals(watched.toByteArray(), film)
+
+        then: 'the film is complete'
+            isComplete
     }
 
     def 'A large file arrives complete and unchanged, in both directions at once'() {

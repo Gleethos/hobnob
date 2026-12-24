@@ -47,7 +47,7 @@ final class TorTransport implements Transport {
             return link;
         } catch (TorProblem problem) {
             throw new CannotReach(problem.trouble().kind(), problem.trouble().details());
-        } catch (IOException | UnsupportedOperationException failed) {
+        } catch (IOException | RuntimeException failed) {
             throw new CannotReach(Trouble.Kind.FAILED, "Tor could not be started or used: " + TorProblem.reason(failed));
         }
     }

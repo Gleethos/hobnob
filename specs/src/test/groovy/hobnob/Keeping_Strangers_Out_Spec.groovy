@@ -5,7 +5,9 @@ import dev.hobnob.api.Hobnob
 import dev.hobnob.api.Identity
 import dev.hobnob.api.Listeners
 import dev.hobnob.api.LocalDoor
+import dev.hobnob.api.Network
 import dev.hobnob.api.Network.Obstacle
+import dev.hobnob.api.Patience
 import dev.hobnob.api.PeerId
 import dev.hobnob.api.Way
 import dev.hobnob.api.Protocol
@@ -15,6 +17,7 @@ import spock.lang.Subject
 import spock.lang.Title
 
 import java.nio.file.Files
+import java.time.Duration
 
 @Title('Keeping strangers out')
 @Narrative('''
@@ -48,7 +51,7 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             eavesdropper.getInBetween(noticeBoard, host.state().self())
 
         when: 'a guest connects on the #way way, says a sentence and hears the answer'
-            var guest = open(Identity.random(), CHESS, way == Way.FAST ? thisDevice : thisDevice.with(Obstacle.FAST_WAY_BLOCKED), IMPATIENT)
+            var guest = open(Identity.random(), CHESS, network(thisDevice), patience)
             var connection = connect(guest, host.state().self()) as Connection.Connected
             assert connection.way() == way
             var socket = enter(connection.door() as LocalDoor.Bytes)
@@ -64,7 +67,9 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             !eavesdropper.hasSeen('TREASURE')
 
         where:
-            way << [Way.FAST, Way.SLOW]
+            way      | network                                              | patience
+            Way.FAST | { Network it -> it }                                 | PATIENT
+            Way.SLOW | { Network it -> it.with(Obstacle.FAST_WAY_BLOCKED) } | SOON_ON_THE_SLOW_WAY
     }
 
     def 'Somebody who answers in the place of the host is not taken for the host'() {
@@ -163,6 +168,92 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             readAll(socket) == 'EXCUSE ME'
     }
 
+    def 'A socket on which nobody says the password in time is closed'() {
+        reportInfo """
+            Whoever opens a socket to the door has 5 seconds for the password. An app sends it at once. Another program could say nothing, or one letter
+            after the other to look busy, and would otherwise keep its place forever.
+        """
+        given: 'a guest that is connected to a host'
+            var server = closedLater(TcpServer.shouting())
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(server.address))
+            var door = (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+
+        when: 'another program opens two sockets. On one it says nothing, and on the other a letter every 100 milliseconds'
+            var sockets = (1..2).collect { closedLater(new Socket(door.address().address, door.address().port)) }
+            sockets*.soTimeout = 10_000
+            Thread.ofVirtual().start {
+                try { while (true) { say(sockets[1], 'x'); Thread.sleep(100) } } catch (IOException ignored) { /* It was closed. */ }
+            }
+            var start = System.nanoTime()
+            var heard = sockets.collect { readUntilItEnds(it) }
+
+        then: 'both are over after about 5 seconds, and the host has not heard of them'
+            heard == ['', '']
+            Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(8)
+            server.callers.empty
+    }
+
+    def 'No more than 64 sockets can wait at the door without having said the password'() {
+        reportInfo """
+            A program that opens sockets as fast as it can would otherwise use up the memory of the app. When 64 wait, Hobnob closes each further one at once. That
+            includes those of the app itself, but only until the others are closed after 5 seconds.
+        """
+        given: 'a guest that is connected to a host'
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var door = (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+
+        when: 'another program opens 100 sockets, and says nothing'
+            var sockets = (1..100).collect {
+                try { closedLater(new Socket(door.address().address, door.address().port)) }
+                catch (SocketException closedAtOnce) { null }
+            }
+
+        then: 'soon 36 of them are over, and 64 are not'
+            soon.eventually { assert sockets.count { it == null || isOver(it) } == 36 }
+
+        and: 'some seconds later the app gets in'
+            soon.eventually {
+                var socket = enter(door)
+                sayAndFinish(socket, 'finally')
+                assert readUntilItEnds(socket) == 'FINALLY'
+            }
+    }
+
+    def 'Somebody who comes in on the slow way and says nothing is sent away after 15 seconds'() {
+        reportInfo """
+            Everybody who knows the peer id can open streams to a host on the slow way, and there is room for 512 of them. Somebody who opens many and
+            says nothing would keep all others out, if they could stay.
+        """
+        given: 'a host on the internet. A small stand-in takes the place of the program for the slow way, and of its network'
+            var ada = Identity.random()
+            var program = closedLater(new StandInProgram(noticeBoard, ada.peerId()))
+            var server = closedLater(TcpServer.shouting())
+            var host = open(program.settingsFor(ada, CHESS))
+            startHosting(host, Listeners.at(server.address), [Way.SLOW])
+
+        when: 'somebody comes in through the network of the slow way 600 times, and says nothing'
+            var wayIn = program.waysIn.first()
+            var strangers = (1..600).collect { closedLater(new Socket(wayIn.address, wayIn.port)) }
+            strangers*.soTimeout = 25_000
+            var start = System.nanoTime()
+        and: 'a guest connects a moment later'
+            var guest = open(program.settingsFor(Identity.random(), CHESS).withPatience(new Patience(Duration.ofMillis(200), Duration.ofSeconds(1))))
+            var early = connect(guest, ada.peerId())
+
+        then: 'there is no room for it'
+            early instanceof Connection.Unreachable
+
+        and: 'all the others are sent away after about 15 seconds'
+            strangers.every { readUntilItEnds(it) == '' }
+            Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(20)
+
+        and: 'then the guest gets in, and is the only one of whom the server of the host has heard'
+            connect(guest, ada.peerId()) instanceof Connection.Connected
+            server.callers.size() == 1
+    }
+
     @Rollup
     def 'A web address without the password of the door leads nowhere'() {
         reportInfo """
@@ -211,6 +302,14 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
 
         where:
             protocol << [CHESS, RECIPES]
+    }
+
+    /** Whether the other side of `socket` is gone. */
+    private static boolean isOver(Socket socket) {
+        socket.soTimeout = 1
+        try { return socket.inputStream.read() < 0 }
+        catch (SocketTimeoutException stillOpen) { return false }
+        catch (IOException ended) { return true }
     }
 
     private List<java.nio.file.Path> notesOf(PeerId peer) {
