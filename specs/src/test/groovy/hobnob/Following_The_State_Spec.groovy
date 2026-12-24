@@ -137,6 +137,71 @@ class Following_The_State_Spec extends HobnobSpecification {
             callsOfFirst.get() == 0
     }
 
+    def 'Many threads give commands at the same time, and none of them gets lost'() {
+        reportInfo """
+            The parts of an app run on threads of their own, and none has to know what the others do. Every method of a Hobnob may be called from
+            any thread at any time.
+        """
+        given: 'a peer, and 8 parts of an app, each with 25 friends of its own'
+            var peer = open(Identity.random(), CHESS)
+            var friendsOfParts = (1..8).collect { (1..25).collect { Identity.random().peerId() } }
+            var allAtOnce = { Closure<?> what -> friendsOfParts.collect { friends -> Thread.ofVirtual().start { what(friends) } }*.join() }
+
+        when: 'each part tells the peer to connect to its friends, all at the same time'
+            allAtOnce { friends -> friends.each { peer.tell(new Command.Connect(it)) } }
+
+        then: 'all 200 are in the state'
+            peer.state().connections().keySet().toSet() == friendsOfParts.flatten().toSet()
+
+        when: 'each part tells it to disconnect from all but its first friend'
+            allAtOnce { friends -> friends.tail().each { peer.tell(new Command.Disconnect(it)) } }
+
+        then: 'the 8 first friends are left'
+            peer.state().connections().keySet().toSet() == friendsOfParts*.first().toSet()
+    }
+
+    def 'An app that watches may do anything with its Hobnob while it is called'() {
+        reportInfo """
+            The best moment to react to a change is when the app hears of it. It may give a command right there, stop watching, or
+            even close its Hobnob, for example a program that only wanted to know whether a host can be reached.
+        """
+        given: 'an app that stops watching and closes its Hobnob as soon as it sees how the attempt to connect ended'
+            var peer = open(Identity.random(), CHESS)
+            var friend = Identity.random().peerId()
+            var isClosed = new CountDownLatch(1)
+            Hobnob.Subscription watching
+            watching = peer.watch {
+                if (peer.state().connectionTo(friend).orElse(null) instanceof Connection.Unreachable) {
+                    watching.close()
+                    peer.close()
+                    isClosed.countDown()
+                }
+            }
+
+        when: 'the app tells its peer to connect to somebody who does not host'
+            peer.tell(new Command.Connect(friend))
+
+        then: 'soon it is closed'
+            isClosed.await(10, TimeUnit.SECONDS)
+            peer.state().connections().empty
+    }
+
+    def 'Whoever watches a Hobnob that is closed is not called, as nothing changes any more'() {
+        given: 'a peer that is closed'
+            var peer = open(Identity.random(), CHESS)
+            peer.close()
+
+        when: 'a part of its app that does not know this watches it, and gives a command'
+            var calls = new AtomicInteger()
+            var watching = peer.watch { calls.incrementAndGet() }
+            peer.tell(new Command.Connect(Identity.random().peerId()))
+            Thread.sleep(200)
+
+        then: 'it was not called, and can stop watching as always'
+            calls.get() == 0
+            watching.close()
+    }
+
     def 'A mistake in one part of an app that watches does not keep the others from being called'() {
         reportInfo """
             When something that watches throws an exception, that is a mistake in the app. It ends up where Java reports exceptions that
