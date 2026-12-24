@@ -1,0 +1,141 @@
+# How Hobnob works
+
+This is for people who work on Hobnob, who bring its slow way along with an app, or who want to know what they trust.
+To use Hobnob you need none of it: the API does not name any of the technologies below, so that each can be replaced.
+
+## The parts
+
+| Module  | What is in it                                                                                      |
+|---------|----------------------------------------------------------------------------------------------------|
+| `api`   | `dev.hobnob.api`: values, and the one interface `Hobnob`. Apps are written against this.            |
+| `core`  | `dev.hobnob.core`: what makes it work. Its one public class is `HobnobCore`, with the method `open`. |
+| `specs` | The specifications. They use what an app uses, and nothing else.                                    |
+
+## Who is who
+
+An `Identity` is an Ed25519 key pair, made from a secret of 32 bytes. The `PeerId` is the public key, written in
+Base32: 52 lowercase letters and digits. Because the peer id *is* the key, a guest needs no certificate and no server that
+vouches for a host: whoever answers has to prove that it has the secret key that belongs to the peer id.
+
+A guest does not show a host its own peer id. It uses another key for each host, `SHA-256(secret || public key of the host)`,
+so two hosts cannot find out that they have the same guest. One host sees the same guest again each time.
+
+## The fast way: Iroh
+
+The [fast way](https://www.iroh.computer) is QUIC between the two devices, with TLS 1.3 and the keys above. Hosts tell public
+servers of the Iroh project where they are, under their peer id, and guests ask those. The devices then try to reach each other directly,
+through their routers. If that fails, a public relay passes on what they send. The relay sees who talks to
+whom and how much, but not what.
+
+The name of the app's `Protocol` is the ALPN of the connection. A guest with another one is turned away during the handshake.
+
+A host has room for 16 guests on this way. It lets go of a guest that opens no stream for 30 seconds after it came, or
+for 10 minutes later on, as long as none of its streams is open.
+
+## The slow way: Tor
+
+The [slow way](https://www.torproject.org) is an onion service. The address of one is derived from an Ed25519 public key, so the same peer
+id leads to the host here too, and nobody else can answer under it. Both sides only make outgoing connections,
+which look like common TLS from the outside. That gets through many networks which block the fast way.
+
+Tor is a program and not a library. Hobnob starts it with an empty configuration, in a temporary directory of its own,
+listening only on this device. It commands it through its control port, with a cookie from that directory. The
+program ends when Hobnob is closed, and by itself when the app's process is gone.
+
+- A **host** runs it while it hosts, and has it make an onion service with port 80. If the program ends, it is started again after 10
+  seconds.
+- A **guest** starts it only once the fast way has failed, and keeps it until Hobnob is closed.
+
+### Where to get the program
+
+Take the *Tor Expert Bundle* for each platform from <https://www.torproject.org/download/tor/>, check its signature or checksum, put it next to your
+app, and give the path of the file `tor` in it to `Settings.withSlowWayProgram`. The libraries of the bundle have to stay
+next to the program. Hobnob's own build does this for its tests: `buildSrc/src/main/kotlin/FetchTor.kt` downloads the
+versions in `gradle/tor-bundles.properties` and refuses a file whose checksum is another one.
+
+## From one app to the other
+
+```
+guest's app → door → [ way ] → bridge → host's listener
+```
+
+**The door** is a server socket on `127.0.0.1` of the guest's device. All programs on a device can connect to such a socket, so the
+door has a random password of 144 bits, which only the guest's app knows. The host hears nothing of a socket that does not begin with it. With an
+HTTP protocol, the password is the first part of the path. Hobnob takes it out of each request, so
+neither the host's web server nor its logs ever see it. Up to 16 sockets can be open at a time.
+
+**The bridge** opens a socket to the host's own listener for each stream, up to 32 at a time. For guests of the fast way,
+that socket comes from an address such as `127.1.0.1`, a different one for each guest, so a listener can tell them
+apart and, for example, lock one out after too many wrong passwords. Guests of the slow way are anonymous. They all
+come from `127.0.0.1`, and a host can give them a listener of their own.
+
+### What is sent
+
+| Protocol         | Fast way                                             | Slow way                                        |
+|------------------|------------------------------------------------------|-------------------------------------------------|
+| `Protocol.http`  | One QUIC stream for each socket, with HTTP/1.1 in it | One Tor stream for each socket, the same in it  |
+| `Protocol.bytes` | The same, with a greeting and frames                 | The same, with a greeting and frames            |
+
+HTTP is sent as it is, so that Natter and oillamp, from which Hobnob was made, understand it in the versions that do not have Hobnob
+yet.
+
+With other protocols, each stream begins with the name of the protocol and a line feed. A host learns of a QUIC stream
+only when something comes through it, and with this it does even when the host is the one who speaks first. After that, each direction is a
+sequence of frames: two bytes with a length, the higher one first, and then as many bytes. The length zero is the end of
+this direction. A stream that ends without it was cut off. Tor needs this too, as it cannot end one direction
+alone.
+
+## Finding the way
+
+```mermaid
+stateDiagram-v2
+    [*] --> Fast: Connect
+    Fast: Connecting (fast)
+    Slow: Connecting (slow)
+    Fast --> Connected: an answer
+    Fast --> Slow: none within 3 seconds
+    Slow --> Connected: an answer
+    Slow --> Unreachable: none within 45 seconds
+    Connected --> Lost: the connection breaks
+    Lost --> Fast: Connect
+    Unreachable --> Fast: Connect
+```
+
+On the internet, the fast way usually answers within a second. The slow way takes 5 to 60 seconds, and longer when the host
+has only just begun to host. The times are those of `Patience.DEFAULT`.
+
+## What an attacker can and cannot do
+
+- **Someone who listens** on the network, or runs a relay, sees that two devices talk, when and how much. They cannot read or
+  change anything.
+- **Someone who pretends to be the host** fails, as they do not have the secret key.
+- **Another program on the guest's device** can connect to the door, but does not get further without the password. A program that can read the memory
+  of the app can do whatever the app can.
+- **Someone who knows a host's peer id** can connect to it. A peer id is an address and not a password: the
+  host's app has to decide whom it lets do what, as every server on the internet has to.
+- **Someone who gets the secret** of an identity *is* that peer from then on. Store it as you would store a password.
+
+## Where it differs from Natter's and oillamp's own code
+
+Hobnob was made from the code of these two, and does the same in the same order with the same times, except for this:
+
+| Before                                                                 | Hobnob                                                                         |
+|------------------------------------------------------------------------|--------------------------------------------------------------------------------|
+| The guest's HTTP client must not use a socket twice                     | It may, as the password is taken out of every request                           |
+| After the fast way failed, up to a second went into closing it          | It is closed in the background while the slow way starts                        |
+| A lost connection showed when the next request failed                   | The state says `Lost` at once                                                   |
+| A guest without *new* streams for 10 minutes is dropped                 | Not while one of its streams is open                                            |
+| When the list of guests is full, any of them is forgotten               | The one that was not seen for the longest time                                  |
+| A first stream on the slow way that was not used is used however old it is | After 10 seconds a new one is made, as web servers close idle sockets           |
+| The host counts as ready when the fast way is open on its device        | Only when others can find it, about 3 seconds later. Guests who already can get in before |
+| Failures go to a log                                                    | They are in the state                                                           |
+
+## What is not there yet
+
+- **Connecting again by itself.** An app sees `Lost` or `Unreachable` and decides when to send `Connect` again.
+- **Both ways at once.** The slow way only starts when the fast one failed.
+- **Proof of who a guest is.** A host can tell guests apart, but gets no peer id of theirs.
+- **Datagrams,** for games that would rather lose a message than wait for it.
+- **Two devices in the same room without the internet.** They need it to find each other.
+- **Android and iOS.** On the desktop, the fast way works on Linux (x64, ARM), macOS (ARM) and Windows (x64).
+- **Hosting on macOS.** It does not have the addresses `127.1.x.x` unless somebody adds them.
