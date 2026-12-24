@@ -1,0 +1,35 @@
+package dev.hobnob.api;
+
+/// Something an app [tells][Hobnob#tell] its [Hobnob] to do.
+public sealed interface Command {
+
+    /// Connect to the peer `host`, which has to be hosting.
+    ///
+    /// Hobnob tries the [fast way][Speed#FAST] first, for as long as its [Patience] says, and the
+    /// [slow way][Speed#SLOW] only after the fast one failed. How it goes is in
+    /// [HobnobState#connectionTo].
+    ///
+    /// While there is a connection, or one is being made, this does nothing. When the last one is
+    /// [Connection.Unreachable] or [Connection.Lost], Hobnob tries again. It never does so by itself:
+    /// the app knows whether anybody still waits for it.
+    ///
+    /// The host is not told who asks. On the fast way it sees a made-up identity, always the same for
+    /// this peer and this host, so that two hosts cannot find out that they have the same guest.
+    record Connect(PeerId host) implements Command {}
+
+    /// End the connection to the peer `host`, or stop trying to make it. Streams that are still open end.
+    record Disconnect(PeerId host) implements Command {}
+
+    /// Let others connect to this peer, and bring them to `listeners`.
+    ///
+    /// Hobnob goes on with this until it is told otherwise: when a way does not work, for example
+    /// because the device is offline, it tries again every few seconds. How it goes is in
+    /// [HobnobState#hosting()].
+    ///
+    /// This does nothing when Hobnob already hosts with the same `listeners`. When it hosts with
+    /// others, it stops doing that first, and the guests that are connected have to connect again.
+    record StartHosting(Listeners listeners) implements Command {}
+
+    /// Let nobody connect to this peer any more, and end the streams of the guests that are.
+    record StopHosting() implements Command {}
+}

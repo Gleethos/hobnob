@@ -1,0 +1,45 @@
+package dev.hobnob.core;
+
+import dev.hobnob.api.PeerId;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
+
+/// A directory in which hosts on this device leave a note with their addresses, for one way in.
+///
+/// @param directory where the notes are
+/// @param way       tells the notes for this way from those for others
+record NoticeBoard(Path directory, String way) {
+
+    /// Puts up the note of `host`, until the result is closed.
+    AutoCloseable put(PeerId host, List<String> addresses) throws IOException {
+        Files.createDirectories(directory);
+        Path note = noteOf(host);
+        // Nobody reads half a note, as it is there at once.
+        Path draft = Files.createTempFile(directory, "draft-", null);
+        try {
+            Files.write(draft, addresses);
+            Files.move(draft, note, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(draft);
+        }
+        return () -> {
+            // The same host may have started again and put up another one since.
+            if (read(host).equals(addresses)) Files.deleteIfExists(note);
+        };
+    }
+
+    /// The addresses in the note of `host`; none when there is no note.
+    List<String> read(PeerId host) {
+        try {
+            return Files.readAllLines(noteOf(host));
+        } catch (IOException none) {
+            return List.of();
+        }
+    }
+
+    private Path noteOf(PeerId host) { return directory.resolve(host + "." + way); }
+}

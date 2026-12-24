@@ -1,0 +1,287 @@
+package hobnob
+
+import dev.hobnob.api.Command
+import dev.hobnob.api.Connection
+import dev.hobnob.api.Hobnob
+import dev.hobnob.api.Hosting
+import dev.hobnob.api.Identity
+import dev.hobnob.api.Listeners
+import dev.hobnob.api.LocalDoor
+import dev.hobnob.api.Network
+import dev.hobnob.api.Network.Obstacle
+import dev.hobnob.api.Readiness
+import spock.lang.Narrative
+import spock.lang.Subject
+import spock.lang.Title
+
+import java.nio.file.Files
+
+@Title('Hosting guests')
+@Narrative('''
+A host lets others connect to something on its device: a server that listens on a local address. The app starts
+that server itself, as it would for programs on the same device, and tells Hobnob where it is.
+Hobnob then brings each guest there.
+
+Hosting goes on for a long time, often for as long as the app runs. The network may come and go meanwhile. So
+Hobnob keeps at it by itself, and the state says how each of the two ways into the host is.
+''')
+@Subject([Hobnob, Hosting, Listeners])
+class Hosting_Guests_Spec extends HobnobSpecification {
+
+    def 'A peer does not host before it is told to, and stops when it is told to'() {
+        reportInfo """
+            Opening a Hobnob makes nothing reachable. An app decides when others may connect, for example while the
+            window with the QR code is open. When it stops hosting, the guests that are connected have to leave as well.
+        """
+        given: 'a peer that was just opened, and a server on its device'
+            var host = open(Identity.random(), CHESS)
+            var listeners = Listeners.at(closedLater(TcpServer.shouting()).address)
+
+        expect: 'that it does not host'
+            host.state().hosting() == new Hosting.Off()
+
+        when: 'its app tells it to host'
+            host.tell(new Command.StartHosting(listeners))
+
+        then: 'the state says so at once, although the ways in are still being prepared or were just made'
+            (host.state().hosting() as Hosting.On).listeners() == listeners
+
+        and: 'a moment later both ways in are ready, and a guest can connect'
+            soon.eventually { assert host.state().hosting() == new Hosting.On(listeners, new Readiness.Ready(), new Readiness.Ready()) }
+            var guest = open(Identity.random(), CHESS)
+            connect(guest, host.state().self()) instanceof Connection.Connected
+
+        when: 'its app tells it to stop'
+            host.tell(new Command.StopHosting())
+
+        then: 'it does not host any more, the guest loses its connection, and nobody new gets in'
+            host.state().hosting() == new Hosting.Off()
+            soon.eventually { assert guest.state().connectionTo(host.state().self()).get() == new Connection.Lost() }
+            connect(guest, host.state().self()) instanceof Connection.Unreachable
+    }
+
+    def 'The host\'s server recognizes a guest of the fast way by its local address'() {
+        reportInfo """
+            A server on the internet can hold back somebody who guesses passwords, by the address the
+            guesses come from. Behind Hobnob, all guests come from the host's own device. To keep them apart, Hobnob gives each
+            guest on the fast way a local address of its own, from `127.1.0.1` on. A guest that connects again,
+            gets the same one again, as long as the host was not closed in between.
+
+            The address says that two sockets belong to the same guest. It does not say who that is.
+        """
+        given: 'a host with a server that notes where its sockets come from'
+            var server = closedLater(TcpServer.shouting())
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(server.address))
+        and: 'two guests, Ben and Cleo'
+            var ben = open(Identity.random(), CHESS)
+            var cleo = open(Identity.random(), CHESS)
+
+        when: 'Ben opens two sockets, and then Cleo one'
+            2.times { talkOnce(ben, host) }
+            talkOnce(cleo, host)
+
+        then: 'both of the sockets of Ben came from one address, and the one of Cleo from another'
+            server.callers == ['127.1.0.1', '127.1.0.1', '127.1.0.2']
+
+        when: 'Ben disconnects, connects again and opens another socket'
+            ben.tell(new Command.Disconnect(host.state().self()))
+            talkOnce(ben, host)
+
+        then: 'it comes from the address that Ben had before'
+            server.callers.last() == '127.1.0.1'
+    }
+
+    def 'Guests of the slow way are anonymous, and a host can have a listener of their own for them'() {
+        reportInfo """
+            Nothing on the slow way tells one guest from another: all of them come from `127.0.0.1`. When one of
+            them guesses passwords, a server can only hold back all of them together. It should not hold back the guests of
+            the fast way with them, nor programs on the host's own device, which come from `127.0.0.1` too.
+
+            So `Listeners` has two addresses. An app that cares opens two server sockets, and knows from the socket
+            on which way somebody came.
+        """
+        given: 'a host with two servers: one for guests it can recognize, and one for anonymous guests'
+            var forRecognizable = closedLater(TcpServer.shouting())
+            var forAnonymous = closedLater(TcpServer.shouting())
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, new Listeners(forRecognizable.address, forAnonymous.address))
+
+        when: 'a guest comes on the fast way, and two others, whose networks block it, on the slow way'
+            talkOnce(open(Identity.random(), CHESS), host)
+            2.times { talkOnce(open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), IMPATIENT), host) }
+
+        then: 'the first was brought to one server, and the others to the other one, where they look the same'
+            forRecognizable.callers == ['127.1.0.1']
+            forAnonymous.callers == ['127.0.0.1', '127.0.0.1']
+    }
+
+    def 'A host that is told to use another listener brings new guests there'() {
+        reportInfo """
+            An app may have to start its server again, and gets another port for it. It does not have to stop hosting for that:
+            it tells Hobnob to host with the new listeners. The peer id stays the same. Guests that are connected lose their
+            connection, and find the new server when they connect again.
+        """
+        given: 'a host with a server, and a guest that talked to it'
+            var before = closedLater(TcpServer.shouting())
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(before.address))
+            var guest = open(Identity.random(), CHESS)
+            talkOnce(guest, host)
+
+        when: 'the app of the host tells it to use another server'
+            var after = closedLater(TcpServer.shouting())
+            startHosting(host, Listeners.at(after.address))
+
+        then: 'the guest loses its connection'
+            soon.eventually { assert guest.state().connectionTo(host.state().self()).get() == new Connection.Lost() }
+
+        when: 'it connects again and talks'
+            talkOnce(guest, host)
+
+        then: 'the other server has heard it, and the one from before has not'
+            after.callers.size() == 1
+            before.callers.size() == 1
+    }
+
+    def 'Telling a host to host with the same listeners again disturbs nobody'() {
+        given: 'a host with a guest'
+            var listeners = Listeners.at(closedLater(TcpServer.shouting()).address)
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, listeners)
+            var guest = open(Identity.random(), CHESS)
+            var connection = connect(guest, host.state().self())
+
+        when: 'its app tells it to host with the same listeners'
+            host.tell(new Command.StartHosting(listeners))
+
+        then: 'both ways in are still ready, and the guest is still connected'
+            host.state().hosting() == new Hosting.On(listeners, new Readiness.Ready(), new Readiness.Ready())
+            guest.state().connectionTo(host.state().self()).get() == connection
+    }
+
+    def 'A host whose own server does not answer closes the guest\'s socket, and stays connected'() {
+        reportInfo """
+            The app of the host may have crashed, or its server is just starting. That is not the fault of the
+            connection between the two devices, so it stays. The guest's app sees what it would see with any
+            server that is not there: its socket ends. As soon as the server is back, the next socket gets through.
+        """
+        given: 'a host whose server has ended'
+            var server = closedLater(TcpServer.shouting())
+            var address = server.address
+            server.close()
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(address))
+
+        when: 'a guest connects and opens a socket'
+            var guest = open(Identity.random(), CHESS)
+            var connection = connect(guest, host.state().self()) as Connection.Connected
+            var socket = enter(connection.door() as LocalDoor.Bytes)
+
+        then: 'the socket ends without a byte, and the guest is still connected'
+            readUntilItEnds(socket) == ''
+            guest.state().connectionTo(host.state().self()).get() == connection
+    }
+
+    def 'A guest with more than 16 sockets open at a time has to close one first'() {
+        reportInfo """
+            Hobnob limits how much a guest can use at a time, as a mistake in an app should not use up
+            a device. 16 sockets are more than a browser opens to one server. Another one is closed at once,
+            and gets through when one of the 16 has ended.
+        """
+        given: 'a guest with 16 sockets open, through each of which it already got an answer'
+            var greeter = closedLater(new TcpServer({ Socket socket ->
+                socket.outputStream.write('!'.bytes)
+                socket.inputStream.readAllBytes()
+            }))
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(greeter.address))
+            var guest = open(Identity.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var sockets = (1..16).collect { enter(door) }
+            assert sockets.every { it.inputStream.read() == ('!' as char) as int }
+
+        when: 'its app opens one more'
+            var oneMore = new Socket(door.address().address, door.address().port)
+
+        then: 'that one is closed without an answer'
+            readUntilItEnds(oneMore) == ''
+
+        when: 'the app closes one of the 16'
+            sockets.first().close()
+
+        then: 'there is room for another one'
+            soon.eventually { assert enter(door).inputStream.read() == ('!' as char) as int }
+    }
+
+    def 'A host whose way in does not work tries again until it does'() {
+        reportInfo """
+            A laptop wakes up before its network does. Whatever keeps a way in from working, Hobnob tries again every
+            few seconds, and the state says `TryingAgain` with the reason in the meantime. The app does not have to do anything.
+
+            In the small world on this device, hosts leave a note on the notice board, which is a directory. Here a file is
+            in its place, so that no note can be left there, until somebody removes the file.
+        """
+        given: 'a file in the place of the notice board'
+            var place = noticeBoard.resolve('board')
+            Files.writeString(place, 'in the way')
+            var host = open(Identity.random(), CHESS, Network.onThisDevice(place))
+
+        when: 'a peer in this world is told to host'
+            host.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.shouting()).address)))
+
+        then: 'both ways in do not work, and say why'
+            soon.eventually {
+                var hosting = host.state().hosting() as Hosting.On
+                assert !(hosting.fastWay() as Readiness.TryingAgain).why().details().blank
+                assert !(hosting.slowWay() as Readiness.TryingAgain).why().details().blank
+            }
+
+        when: 'the file is gone'
+            Files.delete(place)
+
+        then: 'they are ready a few seconds later, without another command'
+            soon.eventually {
+                var hosting = host.state().hosting() as Hosting.On
+                assert hosting.fastWay() == new Readiness.Ready()
+                assert hosting.slowWay() == new Readiness.Ready()
+            }
+    }
+
+    def 'Hobnob brings guests only to a server on the same device'() {
+        reportInfo """
+            Listeners have to be loopback addresses, such as `127.0.0.1`, with a port. Otherwise a mistake in an app could send
+            the guests, whose connection was encrypted up to here, on through a network without encryption.
+        """
+        when: 'an app makes listeners with the address #address'
+            Listeners.at(address)
+
+        then: 'it is refused'
+            thrown(IllegalArgumentException)
+
+        where:
+            address << [new InetSocketAddress('192.0.2.7', 8080),
+                        new InetSocketAddress('0.0.0.0', 8080),
+                        new InetSocketAddress('127.0.0.1', 0),
+                        InetSocketAddress.createUnresolved('localhost', 8080)]
+    }
+
+    /** Connects `guest` to `host` if it is not, and has it say something and hear the answer. */
+    private void talkOnce(Hobnob guest, Hobnob host) {
+        var connection = connect(guest, host.state().self()) as Connection.Connected
+        var socket = enter(connection.door() as LocalDoor.Bytes)
+        sayAndFinish(socket, 'hello')
+        assert readAll(socket) == 'HELLO'
+    }
+
+    /** What comes out of `socket` until it ends, in whatever way. */
+    private static String readUntilItEnds(Socket socket) {
+        var read = new StringBuilder()
+        try {
+            for (int next; (next = socket.inputStream.read()) >= 0; ) read.append(next as char)
+        } catch (SocketTimeoutException stillOpen) {
+            throw new AssertionError('the socket is still open' as Object, stillOpen)
+        } catch (IOException ignored) { /* It ended with an error, which is an end too. */ }
+        return read
+    }
+}

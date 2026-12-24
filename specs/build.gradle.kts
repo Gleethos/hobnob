@@ -1,3 +1,5 @@
+import java.util.Properties
+
 // Hobnob's scenarios, in a module of their own, so that they can use public types only, as an app
 // does. They are written in Groovy with Spock.
 plugins {
@@ -39,11 +41,63 @@ dependencies {
     testImplementation("com.tngtech.archunit:archunit:1.5.1")
 }
 
+// The program for the slow way: Tor, as the Tor Project bundles it, for the scenarios that start it.
+val torPins = Properties().apply { rootProject.file("gradle/tor-bundles.properties").inputStream().use { load(it) } }
+val processor = if (System.getProperty("os.arch") in setOf("aarch64", "arm64")) "aarch64" else "x86_64"
+val slowWayProgram = tasks.register<FetchTor>("slowWayProgram") {
+    description = "Downloads and verifies the program for the slow way, for Linux."
+    url = torPins.getProperty(processor)
+    sha256 = torPins.getProperty("$processor.sha256")
+    // Not in `build`, so that `clean` does not make the next build download it again.
+    directory = rootProject.layout.projectDirectory.dir(".gradle/slow-way")
+    onlyIf { System.getProperty("os.name") == "Linux" }
+}
+
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    dependsOn(slowWayProgram)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+    systemProperty("hobnob.slowWayProgram", rootProject.file(".gradle/slow-way/tor/tor").path)
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
+// Most scenarios wait for something, and none shares anything with another specification.
+tasks.test { maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6) }
+
+// ./gradlew internetTest: the scenarios that need the real internet, or a lot of patience.
+val internetTest = tasks.register<Test>("internetTest") {
+    description = "Runs the scenarios that connect over the real internet, on both ways. Takes a few minutes."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    systemProperty("hobnob.internet", "true")
+    filter { includeTestsMatching("*Over_The_Internet_Spec") }
+    outputs.upToDateWhen { false }
+}
+
+// Coverage, opt-in: the scenarios are here, and what they test is in `api` and `core`.
+jacoco { toolVersion = "0.8.16" }
+tasks.withType<Test>().configureEach {
+    val isMeasured = providers.gradleProperty("coverage").isPresent
+    extensions.configure<JacocoTaskExtension> {
+        isEnabled = isMeasured
+        includes = listOf("dev.hobnob.*")
+    }
+}
+
+// ./gradlew test coverage -Pcoverage, then open specs/build/reports/jacoco/coverage/html/index.html
+tasks.register<JacocoReport>("coverage") {
+    description = "How much of `api` and `core` the scenarios ran, as a report. Needs -Pcoverage."
+    group = "verification"
+    mustRunAfter(tasks.test, internetTest)
+    executionData(fileTree(layout.buildDirectory.dir("jacoco")) { include("*.exec") })
+    listOf(project(":api"), project(":core")).forEach { sourceSets(it.extensions.getByType<SourceSetContainer>()["main"]) }
+    reports {
+        html.required = true
+        xml.required = true
+        csv.required = true
     }
 }

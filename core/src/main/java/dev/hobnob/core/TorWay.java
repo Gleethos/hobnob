@@ -1,0 +1,138 @@
+package dev.hobnob.core;
+
+import dev.hobnob.api.Identity;
+import dev.hobnob.api.PeerId;
+import dev.hobnob.api.Protocol;
+import dev.hobnob.api.Readiness;
+import dev.hobnob.api.Trouble;
+import org.jspecify.annotations.Nullable;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.time.Duration;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
+
+/// The way through [Tor](https://www.torproject.org): hosts are onion services, which need no open port and no
+/// address of their own, and are reached through several relays, none of which knows both sides. It gets
+/// through many networks that block the fast way, at the price of time.
+final class TorWay implements Way {
+
+    private final Identity identity;
+    private final Protocol protocol;
+    private final TorProgram program;
+    private final Duration patience;
+    private final Background background;
+    private final ReentrantLock lock = new ReentrantLock();
+    private @Nullable Connector connector; // Guarded by the lock.
+    private boolean closed; // Guarded by the lock.
+
+    TorWay(Identity identity, Protocol protocol, TorProgram program, Duration patience, Background background) {
+        this.identity = identity;
+        this.protocol = protocol;
+        this.program = program;
+        this.patience = patience;
+        this.background = background;
+    }
+
+    /// A program that runs to take connections to hosts, at `socksPort`. All of them share it.
+    private record Connector(TorProgram.Running tor, int socksPort) {}
+
+    @Override public Link reach(PeerId host) throws CannotReach, InterruptedException {
+        try {
+            var link = new TorLink(runningConnector(), OnionAddress.of(host));
+            link.reachHost();
+            return link;
+        } catch (TorProblem problem) {
+            throw new CannotReach(problem.trouble().kind(), problem.trouble().details());
+        } catch (IOException | UnsupportedOperationException failed) {
+            throw new CannotReach(Trouble.Kind.FAILED, "Tor could not be started or used: " + IrohCall.reason(failed));
+        }
+    }
+
+    /// Starts the program when it does not run yet, or not any more.
+    private Connector runningConnector() throws IOException, InterruptedException {
+        lock.lockInterruptibly();
+        try {
+            if (closed) throw TorProblem.failed("Tor client closed");
+            if (connector != null && connector.tor.process().isAlive()) return connector;
+            if (connector != null) connector.tor.close();
+            connector = null;
+            TorProgram.Running tor = program.start(TorProgram.Task.CONNECT);
+            try {
+                connector = new Connector(tor, tor.control().socksPort(Deadline.in(Duration.ofSeconds(2), "Tor startup timed out")));
+                return connector;
+            } catch (IOException | InterruptedException failed) {
+                tor.close();
+                throw failed;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override public Entrance letGuestsIn(InetSocketAddress listener, Consumer<Readiness> report) {
+        return new TorEntrance(identity, protocol, program, listener, background, report);
+    }
+
+    @Override public void close() {
+        lock.lock();
+        try {
+            closed = true;
+            if (connector != null) connector.tor.close();
+            connector = null;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private final class TorLink implements Link {
+
+        /// A host's web server may close a socket on which nothing comes for a while.
+        private static final Duration KEEPS = Duration.ofSeconds(10);
+
+        private final Connector connector;
+        private final OnionAddress host;
+        private @Nullable Unused unused; // Guarded by this.
+        private volatile boolean closed;
+
+        /// The stream that showed that the host is there, until the app needs one.
+        private record Unused(Socket stream, long sinceNanos) {}
+
+        TorLink(Connector connector, OnionAddress host) {
+            this.connector = connector;
+            this.host = host;
+        }
+
+        synchronized void reachHost() throws IOException, InterruptedException { unused = new Unused(connect(), System.nanoTime()); }
+
+        @Override public DuplexStream open() throws IOException, InterruptedException {
+            Unused first = takeUnused();
+            if (first != null && System.nanoTime() - first.sinceNanos < KEEPS.toNanos()) return DuplexStream.of(first.stream);
+            if (first != null) Closing.quietly(first.stream);
+            return DuplexStream.of(connect());
+        }
+
+        private synchronized @Nullable Unused takeUnused() {
+            Unused taken = unused;
+            unused = null;
+            return taken;
+        }
+
+        private Socket connect() throws IOException, InterruptedException {
+            if (closed) throw new IOException("the connection was closed");
+            connector.tor.requireAlive();
+            return TorSocks.connect(connector.socksPort, host, Deadline.in(patience, "Tor SOCKS dial timed out"));
+        }
+
+        /// Tor does not tell whether the host is still there, only when the program itself ends.
+        @Override public void awaitEnd() throws InterruptedException { connector.tor.process().waitFor(); }
+
+        @Override public void close() {
+            closed = true;
+            Unused first = takeUnused();
+            if (first != null) Closing.quietly(first.stream);
+        }
+    }
+}

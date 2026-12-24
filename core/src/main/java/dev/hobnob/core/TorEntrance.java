@@ -1,0 +1,110 @@
+package dev.hobnob.core;
+
+import dev.hobnob.api.Identity;
+import dev.hobnob.api.Protocol;
+import dev.hobnob.api.Readiness;
+import dev.hobnob.api.Trouble;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.function.Consumer;
+
+/// Lets guests in through Tor: a program that keeps an onion service, and is started again when it ends.
+final class TorEntrance implements Way.Entrance {
+
+    private static final Duration PAUSE_AFTER_FAILURE = Duration.ofSeconds(10);
+    private static final Duration TIME_TO_ADD_SERVICE = Duration.ofSeconds(2);
+    private static final Duration TIME_TO_CLOSE = Duration.ofSeconds(10);
+
+    private final Identity identity;
+    private final Protocol protocol;
+    private final TorProgram program;
+    private final InetSocketAddress listener;
+    private final Background background;
+    private final Consumer<Readiness> report;
+    private final Thread keeper;
+
+    TorEntrance(Identity identity, Protocol protocol, TorProgram program, InetSocketAddress listener,
+                Background background, Consumer<Readiness> report) {
+        this.identity = identity;
+        this.protocol = protocol;
+        this.program = program;
+        this.listener = listener;
+        this.background = background;
+        this.report = report;
+        this.keeper = background.start("tor-entrance", this::keepOpen);
+    }
+
+    private void keepOpen() {
+        try {
+            program.requireExecutable();
+            while (true) {
+                report.accept(new Readiness.TryingAgain(openUntilItFails()));
+                Thread.sleep(PAUSE_AFTER_FAILURE);
+            }
+        } catch (InterruptedException closing) {
+            Thread.currentThread().interrupt();
+        } catch (TorProblem missing) {
+            report.accept(new Readiness.Unavailable(missing.trouble()));
+        }
+    }
+
+    private Trouble openUntilItFails() throws InterruptedException {
+        try (TorProgram.Running tor = program.start(TorProgram.Task.HOST)) {
+            return switch (protocol.traffic()) {
+                // Tor brings the guests to the app's listener by itself.
+                case HTTP -> serveUntilItEnds(tor, listener);
+                // The greeting has to be taken out before.
+                case BYTES -> {
+                    try (var gate = new GreetingGate(listener, protocol, background)) {
+                        yield serveUntilItEnds(tor, gate.address());
+                    }
+                }
+            };
+        } catch (TorProblem problem) {
+            return problem.trouble();
+        } catch (IOException | UnsupportedOperationException failed) {
+            return new Trouble(Trouble.Kind.FAILED, "Tor could not be started: " + IrohCall.reason(failed));
+        }
+    }
+
+    private Trouble serveUntilItEnds(TorProgram.Running tor, InetSocketAddress target) throws IOException, InterruptedException {
+        byte[] key = keyForTor();
+        try {
+            OnionAddress address = tor.control().addOnion(key, target, Deadline.in(TIME_TO_ADD_SERVICE, "Tor control reply timed out"));
+            if (!address.equals(OnionAddress.of(identity.peerId()))) throw TorProblem.failed("Tor reported a different onion service identity");
+        } finally {
+            Arrays.fill(key, (byte) 0);
+        }
+        report.accept(new Readiness.Ready());
+        tor.process().waitFor();
+        return new Trouble(Trouble.Kind.FAILED, "Tor daemon exited");
+    }
+
+    /// Tor takes an Ed25519 key in the form it has after the first step of RFC 8032, section 5.1.5, in base64.
+    private byte[] keyForTor() {
+        byte[] secret = identity.secret();
+        byte[] expanded = new byte[0];
+        try {
+            expanded = MessageDigest.getInstance("SHA-512").digest(secret);
+            expanded[0] &= (byte) 0b1111_1000;
+            expanded[31] = (byte) ((expanded[31] & 0b0111_1111) | 0b0100_0000);
+            return Base64.getEncoder().encode(expanded);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        } finally {
+            Arrays.fill(secret, (byte) 0);
+            Arrays.fill(expanded, (byte) 0);
+        }
+    }
+
+    @Override public void close() {
+        keeper.interrupt();
+        Background.awaitEnd(keeper, TIME_TO_CLOSE);
+    }
+}
