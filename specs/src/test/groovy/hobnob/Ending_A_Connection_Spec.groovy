@@ -11,10 +11,14 @@ import dev.hobnob.api.Network.Obstacle
 import dev.hobnob.api.Patience
 import dev.hobnob.api.Way
 import spock.lang.Narrative
+import spock.lang.Rollup
 import spock.lang.Subject
 import spock.lang.Title
 
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.Semaphore
 
 @Title('Ending a connection, and losing one')
@@ -85,6 +89,45 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
 
         then: 'reading the rest fails, so the app of the guest knows that something is missing'
             thrown(IOException)
+    }
+
+    @Rollup
+    def 'When the app of the #one breaks off its socket, the socket of the #other ends with an error too'() {
+        reportInfo """
+            A program that crashes does not finish what it was saying. The system breaks off its sockets, and whoever is at the
+            other end gets an error. Hobnob passes that on to the other device, also when nobody was saying anything. Otherwise
+            a server would wait forever for a guest that is long gone.
+        """
+        given: 'a guest with a socket to the server of the host, on which each side waits for the other to say something'
+            var atServer = new LinkedBlockingQueue<Socket>()
+            var isOver = new CountDownLatch(1)
+            var server = closedLater(new TcpServer({ Socket socket ->
+                socket.soTimeout = 10_000
+                atServer << socket
+                isOver.await()
+            }))
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(server.address))
+            var guest = open(Identity.random(), CHESS)
+            var sockets = [guest: enter((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes), host: atServer.take()]
+
+        when: 'the socket of the #one is broken off, as the system does it with those of a program that crashed'
+            sockets[one].setSoLinger(true, 0)
+            sockets[one].close()
+        and: 'the app of the #other reads from its own socket'
+            readAll(sockets[other])
+
+        then: 'that fails, and not because it waited for too long'
+            var failed = thrown(IOException)
+            !(failed instanceof SocketTimeoutException)
+
+        cleanup:
+            isOver.countDown()
+
+        where:
+            one     | other
+            'guest' | 'host'
+            'host'  | 'guest'
     }
 
     def 'A guest that lost its connection gets a new one from the same host'() {
@@ -182,6 +225,37 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(10)
     }
 
+    def 'An app that connects and disconnects many times in a row ends up as the last command says'() {
+        reportInfo """
+            A person who is in a hurry taps on "Connect" and "Cancel" again and again. The app passes on every tap, and does not have to wait until
+            Hobnob is done with the one before.
+        """
+        given: 'a host, and a guest'
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var guest = open(Identity.random(), CHESS)
+
+        when: 'the app of the guest tells it 50 times to connect and to disconnect, and then to connect'
+            50.times {
+                guest.tell(new Command.Connect(host.state().self()))
+                guest.tell(new Command.Disconnect(host.state().self()))
+            }
+            var connection = connect(guest, host.state().self()) as Connection.Connected
+
+        then: 'it is connected, and gets an answer'
+            var socket = enter(connection.door() as LocalDoor.Bytes)
+            sayAndFinish(socket, 'made up my mind')
+            readAll(socket) == 'MADE UP MY MIND'
+
+        when: 'the app tells it once more to disconnect'
+            guest.tell(new Command.Disconnect(host.state().self()))
+
+        then: 'it is not connected, and that stays so'
+            guest.state().connections().empty
+            soon.eventually { assert isShut(connection.door() as LocalDoor.Bytes) }
+            guest.state().connections().empty
+    }
+
     def 'Closing Hobnob ends everything, and it does nothing any more'() {
         reportInfo """
             An app closes its Hobnob when it ends. After `close()` returned, the state is empty, the door is shut, and commands
@@ -214,6 +288,65 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             noExceptionThrown()
             peer.state().hosting() == new Hosting.Off()
             peer.state().connections().empty
+    }
+
+    def 'An app can close its Hobnob in the middle of everything'() {
+        reportInfo """
+            An app may be closed a moment after it was opened, while Hobnob is still preparing the ways in, and looking for a host. Nothing of
+            that goes on afterwards. In the small world on this device this shows on the notice board, on which every host has a note for each way:
+            when the host is closed, no note of it is left.
+        """
+        given: 'a guest that would try the blocked fast way for a minute'
+            var veryPatient = new Patience(Duration.ofMinutes(1), Duration.ofMinutes(1))
+            var guest = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), veryPatient)
+
+        when: 'its app tells it to connect and closes it #millis milliseconds later, and does the same with a host'
+            var host = open(Identity.random(), CHESS)
+            host.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
+            guest.tell(new Command.Connect(host.state().self()))
+            Thread.sleep(millis)
+            var start = System.nanoTime()
+            [host, guest]*.close()
+
+        then: 'this takes less than 10 seconds, the state is empty, and there is no note'
+            Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(10)
+            host.state().hosting() == new Hosting.Off()
+            guest.state().connections().empty
+            noticeBoard.toFile().list().length == 0
+
+        where:
+            millis << [0, 1, 3, 10, 30, 100]
+    }
+
+    def 'Whoever closes a Hobnob, everything is over when `close()` returns'() {
+        reportInfo """
+            When an app ends, several of its parts may clean up at the same time, or somebody may interrupt the thread that does it, as
+            `ExecutorService.shutdownNow()` does. Whoever called `close()` can be sure that the ports are free and nobody gets in any more. An
+            interruption is not lost: the thread is still interrupted afterwards.
+        """
+        given: 'a peer that is both a host, and a guest with a socket open'
+            var friend = open(Identity.random(), CHESS)
+            startHosting(friend, Listeners.at(closedLater(TcpServer.silent()).address))
+            var peer = open(Identity.random(), CHESS)
+            startHosting(peer, Listeners.at(closedLater(TcpServer.silent()).address))
+            var door = (connect(peer, friend.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            enter(door)
+
+        when: 'three threads of its app close it at the same time, and each of them is interrupted'
+            var seen = new CopyOnWriteArrayList<Map<String, Object>>()
+            var threads = (1..3).collect {
+                Thread.ofVirtual().start {
+                    Thread.currentThread().interrupt()
+                    peer.close()
+                    var isInterrupted = Thread.interrupted()
+                    seen << [isInterrupted: isInterrupted, isDoorShut: isShut(door), notes: noticeBoard.toFile().list().count { it.startsWith(peer.state().self().text()) }]
+                }
+            }
+            threads*.join()
+
+        then: 'for each of them the door was shut and the notes were gone when `close()` returned, and the thread was still interrupted'
+            seen.size() == 3
+            seen.every { it == [isInterrupted: true, isDoorShut: true, notes: 0] }
     }
 
     /** Whether the other side of `socket` is gone. */

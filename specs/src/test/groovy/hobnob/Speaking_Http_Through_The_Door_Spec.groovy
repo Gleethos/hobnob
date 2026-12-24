@@ -5,12 +5,14 @@ import dev.hobnob.api.Identity
 import dev.hobnob.api.Listeners
 import dev.hobnob.api.LocalDoor
 import spock.lang.Narrative
+import spock.lang.Rollup
 import spock.lang.Subject
 import spock.lang.Title
 
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.time.Duration
 
 @Title('Speaking HTTP through the door')
 @Narrative('''
@@ -109,6 +111,137 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
             readAll(socket) == requests('/')
     }
 
+    @Rollup
+    def 'A request that is unusual but allowed gets through: #what'() {
+        reportInfo """
+            Not every client is a browser. Some were written long ago, or by hand, and use what the standard for HTTP/1.1, RFC 9112, allows but hardly
+            anybody does. Whether a web server likes it is up to the web server, so Hobnob passes it on.
+        """
+        given: 'an app with one socket to the port of the door'
+            var socket = closedLater(new Socket(base.host, base.port))
+            socket.soTimeout = 10_000
+
+        when: 'it sends such a request, and an ordinary one after it'
+            say(socket, request(base.path))
+            say(socket, "GET ${base.path}soup HTTP/1.1\r\nHost: door\r\nConnection: close\r\n\r\n")
+            readAll(socket)
+
+        then: 'the web server of the host got both'
+            recipes.requests == [seen, 'GET /soup']
+
+        where:
+            what                                | request                                                                                                 || seen
+            'lines that end without `\\r`'      | { "GET ${it}cake HTTP/1.1\nHost: door\n\n" }                                                            || 'GET /cake'
+            'empty lines after a request'       | { "GET ${it}cake HTTP/1.1\r\nHost: door\r\n\r\n\r\n\r\n" }                                              || 'GET /cake'
+            'a method that few people know'     | { "PROPFIND ${it}cake HTTP/1.1\r\nHost: door\r\n\r\n" }                                                || 'PROPFIND /cake'
+            'a body with a length of 0'         | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nContent-Length: 0\r\n\r\n" }                               || 'POST /cake'
+            'a header with 100,000 characters'  | { "GET ${it}cake HTTP/1.1\r\nHost: door\r\nCookie: ${'x' * 100_000}\r\n\r\n" }                         || 'GET /cake'
+            'a body in an empty list of chunks' | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n" }              || 'POST /cake'
+            'an offer of HTTP/2, with a body'   | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nUpgrade: h2c\r\nContent-Length: 2\r\n\r\nhi" }             || 'POST /cake: hi'
+    }
+
+    @Rollup
+    def 'A request that makes no sense ends the socket, so that nobody waits for an answer: #what'() {
+        reportInfo """
+            When a client says something that is not HTTP, Hobnob cannot know where its next request begins, and whether the password is in there. So
+            it passes on nothing more, and closes the socket right away. The app sees that something is wrong with its request.
+        """
+        given: 'an app with one socket to the port of the door'
+            var socket = closedLater(new Socket(base.host, base.port))
+            socket.soTimeout = 10_000
+
+        when: 'it sends such a request, and reads until the socket is over'
+            say(socket, request(base.path))
+            var heard = readUntilItEnds(socket)
+
+        then: 'there was no page'
+            !heard.contains('Beat the eggs.')
+
+        where:
+            what                                   | request
+            'a length that is not a number'        | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nContent-Length: many\r\n\r\n" }
+            'a length below zero'                  | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nContent-Length: -1\r\n\r\n" }
+            'a chunk whose length is not a number' | { "POST ${it}cake HTTP/1.1\r\nHost: door\r\nTransfer-Encoding: chunked\r\n\r\nmany\r\n" }
+            'no version'                           | { "GET ${it}cake\r\n\r\n" }
+            'no path'                              | { 'GET\r\n\r\n' }
+            'no method'                            | { " ${it}cake HTTP/1.1\r\n\r\n" }
+            'a header of more than a megabyte'     | { "GET ${it}cake HTTP/1.1\r\nCookie: ${'x' * 1_100_000}\r\n\r\n" }
+            'headers without an end'               | { "GET ${it}cake HTTP/1.1\r\n" + "Cookie: ${'x' * 1_000}\r\n" * 1_100 }
+    }
+
+    def 'A client that finishes in the middle of a request gets no page for it'() {
+        reportInfo """
+            An app is closed while it sends a photo. The web server of the host must not take the half of it for all of it. It hears that the
+            socket is over before the length that was announced is reached, as with any other client.
+        """
+        given: 'an app with one socket to the port of the door'
+            var socket = closedLater(new Socket(base.host, base.port))
+            socket.soTimeout = 10_000
+
+        when: 'it announces a body of 100 bytes, sends 9 of them, and finishes'
+            sayAndFinish(socket, "POST ${base.path}cake HTTP/1.1\r\nHost: door\r\nContent-Length: 100\r\n\r\nhalf of a")
+
+        then: 'the socket ends, and the web server has not taken this for a request'
+            !readUntilItEnds(socket).contains('Beat the eggs.')
+            recipes.requests.empty
+    }
+
+    @Rollup
+    def 'A web server that refuses a large file gets its answer through, before it has read the file, and then #goesOn'() {
+        reportInfo """
+            Somebody uploads a film to a server that takes no more than a megabyte. The server says so after it has read the headers, and does not
+            wait for the rest. The app is still sending at that moment. It should get to see the answer, and not only that its socket
+            is over, or the person would never know what was wrong.
+        """
+        given: 'a host with a server that answers as soon as a request begins'
+            var server = closedLater(new TcpServer({ Socket socket ->
+                socket.inputStream.read(new byte[1000])
+                sayAndFinish(socket, 'HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+                if (goesOn == 'reads the rest') socket.inputStream.transferTo(OutputStream.nullOutputStream())
+            }))
+            var host = open(Identity.random(), RECIPES)
+            startHosting(host, Listeners.at(server.address))
+            var guest = open(Identity.random(), RECIPES)
+            var door = ((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Http).base()
+
+        when: 'an app sends a file of 20 megabytes on each of 10 sockets, and reads the answers at the same time'
+            var answers = (1..10).collect {
+                var socket = closedLater(new Socket(door.host, door.port))
+                socket.soTimeout = 10_000
+                Thread.ofVirtual().start {
+                    try {
+                        say(socket, "POST ${door.path}films HTTP/1.1\r\nHost: door\r\nContent-Length: 20000000\r\n\r\n")
+                        2_000.times { socket.outputStream.write(new byte[10_000]) }
+                    } catch (IOException ignored) { /* The server took no more. */ }
+                }
+                return new String(socket.inputStream.readNBytes(12), 'UTF-8')
+            }
+
+        then: 'it gets the answer on each'
+            answers == ['HTTP/1.1 413'] * 10
+
+        where:
+            goesOn << ['reads the rest', 'closes the socket']
+    }
+
+    def 'A client may wait for the web server before it sends a large body'() {
+        reportInfo """
+            With the header `Expect: 100-continue`, a client asks whether its body is welcome before it sends it. So the headers have to
+            get to the web server at once, and its word that the client may go on has to come back, while the request is not complete yet.
+        """
+        given: 'a client that does this'
+            var client = closedLater(HttpClient.newHttpClient())
+            var request = HttpRequest.newBuilder(base.resolve('soup')).expectContinue(true)
+                    .POST(HttpRequest.BodyPublishers.ofString('More salt!')).timeout(Duration.ofSeconds(10)).build()
+
+        when: 'it sends a comment'
+            var answer = client.send(request, HttpResponse.BodyHandlers.ofString())
+
+        then: 'the web server got the comment, and answered'
+            answer.body() == 'Boil the water first.'
+            recipes.requests == ['POST /soup: More salt!']
+    }
+
     def 'The HTTP client of the JDK works with the door without any settings'() {
         reportInfo """
             `java.net.http.HttpClient` keeps its sockets for the next request, and offers in the first one on each to go on with HTTP/2.
@@ -137,11 +270,12 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
             recipes.requests == ['GET /soup?with=p%C3%A4prika&for=2%20people']
     }
 
-    def 'After a request for WebSocket, both sides send whatever they like'() {
+    @Rollup
+    def 'After a request for WebSocket, both sides send whatever they like, such as #what'() {
         reportInfo """
             WebSocket begins as an HTTP request with the header `Upgrade: websocket`. Once the server agreed, the two send
-            messages in a form that is not HTTP any more. From this request on, Hobnob passes on everything without looking
-            at it. The server here agrees, and then sends back every byte.
+            messages in a form that is not HTTP any more. From this request on, Hobnob passes on everything as it is, also
+            what looks like another request. The server here agrees, and then sends back every byte.
         """
         given: 'a host with a server that agrees to every request to change the protocol, and then echoes'
             var echo = closedLater(new TcpServer({ Socket socket ->
@@ -161,10 +295,18 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
 
         when: 'its app asks for WebSocket, and then sends bytes that are no HTTP'
             say(socket, "GET ${door.base().path}talk HTTP/1.1\r\nHost: door\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
-            sayAndFinish(socket, '\u0001\u0002 not a request\r\n\r\n GET /')
+            sayAndFinish(socket, message)
 
         then: 'they come back unchanged after the answer of the server'
-            readAll(socket).endsWith('\r\n\r\n\u0001\u0002 not a request\r\n\r\n GET /')
+            readAll(socket).endsWith('Connection: Upgrade\r\n\r\n' + message)
+
+        where:
+            what                                     | message
+            'bytes that are no letters'              | '\u0001\u0002 not a request\r\n\r\n GET /'
+            'a request for another path'             | 'GET /soup HTTP/1.1\r\n\r\n'
+            'more capital letters than a method has' | 'A' * 100
+            'a single letter'                        | 'G'
+            'nothing'                                | ''
     }
 
     def 'When the host declines WebSocket, the client goes on with ordinary requests'() {

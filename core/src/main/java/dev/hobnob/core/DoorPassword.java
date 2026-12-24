@@ -10,11 +10,6 @@ import java.util.Base64;
 /// port, but no other knows this.
 record DoorPassword(String text) {
 
-    /// Somebody who does not know the password is at the door.
-    static final class Missing extends IOException {
-        Missing() { super("not the door's password"); }
-    }
-
     static DoorPassword random() {
         byte[] random = new byte[18];
         new SecureRandom().nextBytes(random);
@@ -24,7 +19,7 @@ record DoorPassword(String text) {
     String pathPrefix() { return "/" + text + "/"; }
 
     void requireGreeting(String line) throws IOException {
-        if (!isSame(line, text)) throw new Missing();
+        if (!isSame(line, text)) throw new IOException("not the door's password");
     }
 
     void requireInRequestLine(String line) throws IOException { var _ = takeOutOfRequestLine(line); }
@@ -37,7 +32,7 @@ record DoorPassword(String text) {
         String path = line.substring(afterMethod + 1, afterPath);
         String prefix = pathPrefix();
         if (path.length() < prefix.length() || !isSame(path.substring(0, prefix.length()), prefix))
-            throw new Missing();
+            throw new IOException("not the door's password");
         String forHost = line.substring(0, afterMethod) + " /" + path.substring(prefix.length()) + line.substring(afterPath) + "\r\n";
         return forHost.getBytes(StandardCharsets.ISO_8859_1);
     }
