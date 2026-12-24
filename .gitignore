@@ -1,0 +1,13 @@
+.gradle
+.kotlin
+build/
+out/
+bin/
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.vscode/
+.DS_Store
+local.properties
