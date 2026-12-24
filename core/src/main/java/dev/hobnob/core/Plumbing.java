@@ -22,6 +22,24 @@ final class Plumbing {
         void copy(InputStream from, OutputStream to) throws IOException, InterruptedException;
     }
 
+    /// Hears how far what the other device sends has got.
+    interface Listening {
+        Listening NOT = new Listening() {
+            @Override public void somePassedOn() {}
+            @Override public void allPassedOn() {}
+        };
+
+        /// The local side took some more of it.
+        void somePassedOn();
+
+        /// The local side has all of it, and knows that it was all.
+        void allPassedOn();
+    }
+
+    static void join(Socket local, DuplexStream remote, Copying sending, Background background) throws IOException, InterruptedException {
+        join(local, remote, sending, Listening.NOT, background);
+    }
+
     /// Copies in both directions until both ended, and keeps each end where it is: when one side says that
     /// it sends no more, the other hears that, and can still answer.
     ///
@@ -29,8 +47,8 @@ final class Plumbing {
     /// of that too, as nobody says anything any more that would tell it.
     ///
     /// @param sending how to copy what the local side sends
-    static void join(Socket local, DuplexStream remote, Copying sending, Background background) throws IOException, InterruptedException {
-        var toLocal = new LocalOutput(local);
+    static void join(Socket local, DuplexStream remote, Copying sending, Listening listening, Background background) throws IOException, InterruptedException {
+        var toLocal = new LocalOutput(local, listening);
         Thread sender = background.start("sender", () -> {
             try {
                 sending.copy(local.getInputStream(), tellingWhenNotTaken(remote.output()));
@@ -52,6 +70,7 @@ final class Plumbing {
         try {
             remote.input().transferTo(toLocal);
             local.shutdownOutput();
+            listening.allPassedOn();
         } catch (NotTaken gone) {
             // What the local side said before it left, such as why it refuses that file, may still be on its way.
             sender.join();
@@ -95,7 +114,12 @@ final class Plumbing {
         private final ReentrantLock writing = new ReentrantLock();
         private volatile boolean isGone = false;
 
-        LocalOutput(Socket local) { this.local = local; }
+        private final Listening listening;
+
+        LocalOutput(Socket local, Listening listening) {
+            this.local = local;
+            this.listening = listening;
+        }
 
         @Override public void write(int one) throws IOException { write(new byte[]{(byte) one}, 0, 1); }
 
@@ -103,6 +127,7 @@ final class Plumbing {
             writing.lock();
             try {
                 local.getOutputStream().write(from, offset, length);
+                listening.somePassedOn();
             } catch (IOException failed) {
                 isGone = true;
                 throw new NotTaken(failed);

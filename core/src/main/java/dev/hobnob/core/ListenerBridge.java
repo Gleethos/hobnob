@@ -10,7 +10,6 @@ import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /// The host's side: brings each stream of a guest to the app's listener, as a socket of its own.
 final class ListenerBridge implements AutoCloseable {
@@ -88,10 +87,8 @@ final class ListenerBridge implements AutoCloseable {
                 if (closed) return;
                 socket.bind(new InetSocketAddress(from, 0));
                 socket.connect(listener, MILLIS_TO_CONNECT);
-                // A web server that has nothing to say for now would not notice, and the stream would count for the guest for as long.
-                // Once the listener has finished, a guest that leaves has just heard everything, and its last words may still be on their way.
-                var hasFinished = new AtomicBoolean();
-                raw.whenAbandoned(() -> { if (!hasFinished.get()) Closing.cutOff(socket, protocol); });
+                var departure = new Departure(socket, protocol, background);
+                raw.whenAbandoned(departure::guestLeaves);
                 Plumbing.join(socket, stream, (fromListener, toGuest) -> {
                     byte[] first = new byte[BYTES_AT_A_TIME];
                     int length = fromListener.read(first);
@@ -100,8 +97,8 @@ final class ListenerBridge implements AutoCloseable {
                         toGuest.write(first, 0, length);
                         fromListener.transferTo(toGuest);
                     }
-                    hasFinished.set(true);
-                }, background);
+                    departure.listenerHasFinished();
+                }, departure, background);
             } catch (IOException | InterruptedException broken) {
                 Closing.cutOff(socket, protocol);
                 throw broken;

@@ -261,6 +261,36 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
             talks == [['Your name?', 'Ben']] * 100
     }
 
+    def 'The last words of a guest arrive, also when it leaves while the server is still talking'() {
+        reportInfo """
+            Somebody types "save and quit" while the server is still sending the map of the game. The app of the guest closes its socket at once and does not read
+            the rest. The server must hear that, or the game is not saved.
+        """
+        given: 'a server that sends 3 megabytes to everybody, and listens at the same time'
+            var heard = new LinkedBlockingQueue<String>()
+            var server = closedLater(new TcpServer({ Socket socket ->
+                Thread.ofVirtual().start {
+                    try { 300.times { socket.outputStream.write(new byte[10_000]) } } catch (IOException ignored) { /* The guest has left. */ }
+                }
+                heard << new BufferedReader(new InputStreamReader(socket.inputStream)).readLine()
+            }))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
+            var door = (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
+
+        when: 'a guest hears only the beginning, says its last words and leaves, 500 times'
+            var words = (1..500).collect {
+                enter(door).withCloseable { socket ->
+                    socket.inputStream.readNBytes(1000)
+                    say(socket, 'save and quit\n')
+                }
+                return heard.poll(10, TimeUnit.SECONDS)
+            }
+
+        then: 'the server heard them each time'
+            words == ['save and quit'] * 500
+    }
+
     def 'A socket from which nobody reads does not hold up the others, and loses nothing'() {
         reportInfo """
             A phone downloads 15 films and pauses all of them. The server of the host cannot send any more on these sockets, as
