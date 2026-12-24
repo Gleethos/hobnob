@@ -80,16 +80,19 @@ guest's app → door → [ way ] → bridge → host's listener
 door has a random password of 144 bits, which only the guest's app knows. The host hears nothing of a socket that does not begin with it. With an
 HTTP protocol, the password is the first part of the path. Hobnob takes it out of the path and the headers of each request, where a browser
 repeats it as the `Referer`, so neither the host's web server nor its logs see it. For the same reason it leaves out a client's offer to go on with HTTP/2 on the same
-socket. A request without the password gets an answer with the status 403, which says what is wrong. Up to 16 sockets of the app can be open at a time, and further ones wait for up to
+socket. A request without the password gets an answer with the status 403, which says what is wrong. With a protocol of bytes, up to 16 sockets of the app can be open at a time, and further ones wait for up to
 30 seconds. One on which the app has finished sending counts for as long as the host may still
 answer. When the app needs a place for another one, the host has to have said nothing on it for 30 seconds before Hobnob ends it.
 
 HTTP clients keep a socket open after its request was answered, for one that may follow. Hobnob listens to where each answer ends. Then the place, and the stream to the host that goes with it, go to
 another socket if one needs them. The app's socket stays open, and its next request gets a new stream, once it is its turn. So with HTTP only the requests that are under way count.
 An answer that is still coming, such as a stream of events, and a WebSocket keep their place. A request that finds none in time gets an
-answer with the status 503, and the host has not heard of it.
+answer with the status 503, and the host has not heard of it. An app that has closed its side looks as if it was still waiting, but clients keep their side open, so after a second
+without a word from the host, others may have its place. Hobnob takes a socket for used when it does not understand the answers on it, such as those of HTTP/1.0.
 
-Sockets that have not said the password yet do not count, and are closed after 5 seconds. Up to 64 of them can wait. When another one comes, the
+When a guest on the fast way leaves a stream before the end, the host ends its socket to the app's listener at once. A web server that has nothing to say for the moment would otherwise not notice.
+
+Sockets that have not said the password yet do not count, and are closed after 5 seconds. Up to 1024 of them can wait. When another one comes, the
 one that has waited for the longest time is closed, so that another program cannot keep the app out.
 
 **The bridge** opens a socket to the host's own listener for each stream. For guests of the fast way,

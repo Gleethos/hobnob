@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
+import java.time.Duration;
 
 /// Leads one HTTP socket of the app to the host. The app keeps its socket for as long as it likes. A stream to the host, and the place at the [Door] that
 /// goes with it, are there while a request is under way. After that, they may go to another socket that needs the place, and the next request gets new ones.
@@ -32,6 +33,9 @@ final class HttpStream implements DuplexStream {
             place.close();
         }
     }
+
+    /// HTTP clients keep their side open until they have the answer. One that has finished has most likely given up.
+    private static final Duration PATIENCE_WHEN_APP_HAS_FINISHED = Duration.ofSeconds(1);
 
     private final Link link;
     private final DoorPlaces places;
@@ -81,7 +85,7 @@ final class HttpStream implements DuplexStream {
     /// The app sends no more requests, and only waits for what the host still has to say.
     void onlyWaits() {
         Lent last = latest();
-        if (last != null) last.place.onlyWaits(last::giveBack);
+        if (last != null) last.place.onlyWaits(last::giveBack, PATIENCE_WHEN_APP_HAS_FINISHED);
     }
 
     private void isUnused() {

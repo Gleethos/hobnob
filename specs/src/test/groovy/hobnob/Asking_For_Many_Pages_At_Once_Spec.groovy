@@ -32,6 +32,7 @@ minute, the app learns why.
 @Execution(ExecutionMode.CONCURRENT)
 class Asking_For_Many_Pages_At_Once_Spec extends HobnobSpecification {
 
+    private static final String NEWS = 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nNews\r\n'
     private static final String PAGE = 'HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nSoup'
 
     def 'A client that sends 60 requests at the same time gets all the answers, as with #method'() {
@@ -200,6 +201,44 @@ class Asking_For_Many_Pages_At_Once_Spec extends HobnobSpecification {
             'the client'     | 'Connection: close'             | PAGE
             'the web server' | ''                              | PAGE.replace('Content', 'Connection: close\r\nContent')
             'one of several' | 'connection: keep-alive, Close' | PAGE
+    }
+
+    def 'An app can open one stream of news after the other, although the web server does not notice that it has left the ones before'() {
+        reportInfo """
+            A page on a phone listens to the news of a server, is reloaded, and listens again. A web server that has nothing to say for now does not look whether
+            somebody is still there. So Hobnob ends its socket when the guest is gone. Otherwise the ones that nobody listens to would add
+            up, until the guest gets nothing any more.
+        """
+        given: 'a web server that sends one piece of news on each socket, and then none for hours'
+            var left = new AtomicInteger()
+            var server = closedLater(new TcpServer({ Socket socket ->
+                readHead(socket)
+                say(socket, NEWS)
+                try { while (true) { Thread.sleep(200); socket.sendUrgentData(0) } } catch (IOException ignored) { left.incrementAndGet() }
+            }))
+            var door = doorTo(server.address)
+
+        when: 'an app listens 50 times, and leaves each time after the first piece'
+            var heard = (1..50).collect { ask(door, 'GET').withCloseable { read(it, NEWS.length()) } }
+
+        then: 'it got the news each time'
+            heard == [NEWS] * 50
+
+        and: 'the web server is rid of all these sockets but the 16 whose places nobody has needed yet'
+            soon.eventually { assert left.get() >= 34 }
+    }
+
+    def 'A client may open hundreds of sockets at the same moment'() {
+        given: 'a web server with a page'
+            var server = closedLater(new TcpServer({ Socket socket -> while (readHead(socket)) say(socket, PAGE) }))
+            var door = doorTo(server.address)
+
+        when: 'an app opens 500 sockets, and asks for the page on each only after that'
+            var sockets = (1..500).collect { closedLater(new Socket(door.base().host, door.base().port)) }
+            sockets.each { ask(door, 'GET', '', it) }
+
+        then: 'it gets all the answers'
+            sockets.collect { read(it, PAGE.length()) } == [PAGE] * 500
     }
 
     def 'A client may send its next request before it has the answer to the last one, also when others wait for room'() {

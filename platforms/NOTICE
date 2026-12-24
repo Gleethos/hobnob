@@ -1,0 +1,5 @@
+This jar holds three works:
+
+- Hobnob, under the MIT license: META-INF/licenses/hobnob/LICENSE
+- Iroh 1.2.0 by n0, https://www.iroh.computer, under the Apache License 2.0 (or MIT, as you like): META-INF/AL2.0
+- JNA 5.15.0, https://github.com/java-native-access/jna, under the Apache License 2.0 (or LGPL 2.1, as you like): META-INF/LICENSE

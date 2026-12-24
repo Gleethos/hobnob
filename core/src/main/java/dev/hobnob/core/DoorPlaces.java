@@ -89,9 +89,12 @@ final class DoorPlaces implements AutoCloseable {
         /// The app sends no more on this socket.
         ///
         /// @param ending ends the socket, when another one needs the place
-        void onlyWaits(Runnable ending) {
+        void onlyWaits(Runnable ending) { onlyWaits(ending, PATIENCE_WITH_HOST); }
+
+        /// @param patience how long the host may say nothing before another socket gets the place
+        void onlyWaits(Runnable ending, Duration patience) {
             synchronized (DoorPlaces.this) {
-                if (this.ending == null) letGo(ending, PATIENCE_WITH_HOST);
+                if (this.ending == null) letGo(ending, patience);
             }
         }
 

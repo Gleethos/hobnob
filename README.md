@@ -57,18 +57,23 @@ repositories { mavenLocal(); mavenCentral() }
 dependencies { implementation("dev.hobnob:hobnob-core:0.1.0") }
 ```
 
-It brings about 30 MB of libraries along, nearly all of it for other platforms than yours. If that is too much, take a slim jar.
+It brings about 30 MB of libraries along, nearly all of it for other platforms than yours. If that is too much, take a single jar.
 
-### A slim jar for one platform
+### A single jar, for one platform or for all
 
-`./gradlew platformJars` makes a jar for each platform, in `platforms/build/libs`. Hobnob is in it, and its native libraries for this platform only:
+`./gradlew platformJars` packs Hobnob into single jars, in `platforms/build/libs`, each with the native libraries that it needs and no others:
 
-| Task                         | Jar                              | Size   |
-|------------------------------|----------------------------------|--------|
-| `:platforms:linuxX64`        | `hobnob-0.1.0-linux-x64.jar`     | 8.0 MB |
-| `:platforms:linuxArm64`      | `hobnob-0.1.0-linux-arm64.jar`   | 7.7 MB |
-| `:platforms:windowsX64`      | `hobnob-0.1.0-windows-x64.jar`   | 6.9 MB |
-| `:platforms:macosArm64`      | `hobnob-0.1.0-macos-arm64.jar`   | 6.6 MB |
+| Task                       | Jar                             | Runs on                                 | Size    |
+|----------------------------|---------------------------------|-----------------------------------------|---------|
+| `:platforms:linuxX64`      | `hobnob-0.1.0-linux-x64.jar`    | Linux on Intel and AMD                  | 8.1 MB  |
+| `:platforms:linuxArm64`    | `hobnob-0.1.0-linux-arm64.jar`  | Linux on ARM                            | 7.7 MB  |
+| `:platforms:linux`         | `hobnob-0.1.0-linux.jar`        | Linux on both                           | 14.7 MB |
+| `:platforms:windowsX64`    | `hobnob-0.1.0-windows-x64.jar`  | Windows on Intel and AMD                | 6.9 MB  |
+| `:platforms:macosArm64`    | `hobnob-0.1.0-macos-arm64.jar`  | macOS on Apple's processors             | 6.6 MB  |
+| `:platforms:allPlatforms`  | `hobnob-0.1.0-all-platforms.jar`| all of these                            | 26.0 MB |
+
+Linux needs glibc 2.34 or later, as Ubuntu 22.04, Debian 12, Fedora 35 and all later ones have it. On an older one, or with musl, as in Alpine, only the slow way works.
+Copy the jar into your project. The program for the slow way is not in it.
 
 It takes the place of `hobnob-api`, `hobnob-core`, `iroh` and `jna`, so an app has none of these next to it. It still needs the ordinary libraries, which many apps have anyway, and which are
 3.5 MB otherwise:
@@ -259,7 +264,7 @@ as an app does. `./gradlew test` runs them and makes a report, in `specs/build/s
 
 ```
 ./gradlew build                      compiles, checks and runs the specifications, without the internet
-./gradlew platformJars               makes a slim jar for each platform
+./gradlew platformJars               packs single jars, for one platform or for several
 ./gradlew :specs:internetTest        connects two peers over the real internet, on both ways
 ./gradlew test coverage -Pcoverage   shows which code the specifications run
 ```

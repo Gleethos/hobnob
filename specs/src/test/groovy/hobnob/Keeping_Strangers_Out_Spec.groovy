@@ -226,7 +226,7 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
 
     def 'A program that fills the door with silent sockets does not keep the app out'() {
         reportInfo """
-            A program that opens sockets as fast as it can would otherwise use up the memory of the app. So only 64 can wait there without having
+            A program that opens sockets as fast as it can would otherwise use up the memory of the app. So only 1024 can wait there without having
             said the password. When another one comes, the one that has waited for the longest time has to go, as the new one may be the app's.
         """
         given: 'a guest that is connected to a host'
@@ -234,14 +234,16 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
             var door = (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
 
-        when: 'another program opens 100 sockets, and says nothing'
-            var sockets = (1..100).collect {
+        when: 'another program opens 1100 sockets, and says nothing'
+            var sockets = (1..1100).collect {
                 try { closedLater(new Socket(door.address().address, door.address().port)) }
                 catch (SocketException closedAtOnce) { null }
             }
 
-        then: 'soon 36 of them are over, and 64 are not'
-            soon.eventually { assert sockets.count { it == null || isOver(it) } == 36 }
+        then: 'soon the first 76 of them are over, and the others are not'
+            soon.eventually { assert sockets.take(76).every { it == null || isOver(it) } }
+            !isOver(sockets[76])
+            !isOver(sockets.last())
 
         and: 'the app gets in at once, although all these are still there'
             var socket = enter(door)

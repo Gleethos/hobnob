@@ -5,7 +5,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 
 /// A local address that leads to a host. The app opens ordinary sockets to it, and each one arrives
-/// at the host's [listener][HobnobListeners] as a socket of its own.
+/// at the host's [listener][HobnobListeners] as a socket of its own. With [HTTP][Http], the requests on one socket may arrive on several.
 ///
 /// Every program on the device could open a socket to a local address, also one of another person who
 /// uses the device. So a door has a secret in it, and closes every socket that does not begin with

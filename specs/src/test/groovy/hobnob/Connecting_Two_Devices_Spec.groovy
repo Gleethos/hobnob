@@ -246,15 +246,19 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
             var host = open(HobnobPeerSecret.random(), CHESS)
             startHosting(host, HobnobListeners.at(server.address))
 
-        when: 'a guest reads until the server has finished, and only then says something'
+        when: 'a guest reads until the server has finished, and only then says something, 100 times'
             var guest = open(HobnobPeerSecret.random(), CHESS)
-            var socket = enter((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
-            var question = readAll(socket)
-            sayAndFinish(socket, 'Ben')
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
+            var talks = (1..100).collect {
+                enter(door).withCloseable { socket ->
+                    var question = readAll(socket)
+                    sayAndFinish(socket, 'Ben')
+                    return [question, heard.poll(10, TimeUnit.SECONDS)]
+                }
+            }
 
-        then: 'both understood each other'
-            question == 'Your name?'
-            heard.poll(10, TimeUnit.SECONDS) == 'Ben'
+        then: 'both understood each other each time'
+            talks == [['Your name?', 'Ben']] * 100
     }
 
     def 'A socket from which nobody reads does not hold up the others, and loses nothing'() {

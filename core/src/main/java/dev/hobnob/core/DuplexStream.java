@@ -16,6 +16,10 @@ interface DuplexStream extends Closeable {
     /// Tells the other side that no more bytes follow. It may still send some.
     void finishOutput() throws IOException;
 
+    /// Runs `leaving` when the other side has closed its end without waiting for the rest of what this side sends. Not every
+    /// way tells that.
+    default void whenAbandoned(Runnable leaving) {}
+
     @Override void close();
 
     static DuplexStream of(Socket socket) {

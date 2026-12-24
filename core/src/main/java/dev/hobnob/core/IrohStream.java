@@ -64,6 +64,21 @@ final class IrohStream implements DuplexStream {
 
     @Override public void finishOutput() throws IOException { waitFor(() -> IrohCall.start(sending::finish)); }
 
+    @Override public void whenAbandoned(Runnable leaving) {
+        try {
+            IrohCall<Object> call = IrohCall.stopped(sending);
+            goingOn.add(call);
+            call.whenThere(code -> {
+                goingOn.remove(call);
+                // Without a code, everything has arrived.
+                if (code != null && !closed) leaving.run();
+            });
+            if (closed) call.abandon();
+        } catch (Exception over) {
+            // Then the next read or write finds out.
+        }
+    }
+
     /// Also ends every read and write that is still going on, with an exception.
     @Override public void close() {
         closed = true;

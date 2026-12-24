@@ -2,6 +2,7 @@ package dev.hobnob.core;
 
 import computer.iroh.IrohException;
 import computer.iroh.RecvStream;
+import computer.iroh.SendStream;
 import kotlin.ResultKt;
 import kotlin.coroutines.Continuation;
 import kotlin.coroutines.ContinuationInterceptor;
@@ -18,6 +19,7 @@ import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -103,6 +105,11 @@ final class IrohCall<T> {
         }
     }
 
+    /// Has `then` run with the result once it is there, and not when the call fails.
+    void whenThere(Consumer<@Nullable T> then) {
+        var _ = result.whenComplete((there, failed) -> { if (failed == null) then.accept(there); });
+    }
+
     /// Ends the call, if it still goes on. Whoever waits for it gets an exception, and Iroh lets go of what the call
     /// was about. When there is a result after all, it is closed if it can be, as it may be a connection.
     void abandon() {
@@ -126,12 +133,14 @@ final class IrohCall<T> {
         };
     }
 
-    // Kotlin's name for `read` has a part that javac takes for a minus, because of the type of its argument.
+    // Kotlin's names for these have a part that javac takes for a minus, because of the types in them.
     private static final Method READ;
+    private static final Method STOPPED;
 
     static {
         try {
             READ = RecvStream.class.getMethod("read-qim9Vi0", int.class, Continuation.class);
+            STOPPED = SendStream.class.getMethod("stopped-JlBESG8", Continuation.class);
         } catch (NoSuchMethodException otherVersion) {
             throw new ExceptionInInitializerError(otherVersion);
         }
@@ -139,14 +148,22 @@ final class IrohCall<T> {
 
     /// Up to `most` bytes from `stream`, as soon as there are some; none at its end.
     static IrohCall<byte[]> read(RecvStream stream, int most) throws Exception {
-        return IrohCall.<byte[]>start(continuation -> {
-            try {
-                return READ.invoke(stream, most, continuation);
-            } catch (InvocationTargetException failed) {
-                if (failed.getCause() instanceof Exception cause) throw cause;
-                throw failed;
-            }
-        });
+        return start(continuation -> invoke(READ, stream, most, continuation));
+    }
+
+    /// Waits until the other side wants no more of what is sent on `stream`, and gives its code for that, or nothing when it
+    /// got everything.
+    static IrohCall<Object> stopped(SendStream stream) throws Exception {
+        return start(continuation -> invoke(STOPPED, stream, continuation));
+    }
+
+    private static @Nullable Object invoke(Method function, Object on, Object... arguments) throws Exception {
+        try {
+            return function.invoke(on, arguments);
+        } catch (InvocationTargetException failed) {
+            if (failed.getCause() instanceof Exception cause) throw cause;
+            throw failed;
+        }
     }
 
     /// Has Iroh's results handed over on a virtual thread each. They come on a thread of Iroh's own, which must

@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /// It never sends anything twice: when a stream breaks, the app's socket ends.
 final class Door implements AutoCloseable {
 
-    private static final int STRANGERS = 64;
+    private static final int STRANGERS = 1024;
     private static final Duration TIME_FOR_PASSWORD = Duration.ofSeconds(5);
     private static final Duration TIME_FOR_REST = Duration.ofSeconds(1);
 
