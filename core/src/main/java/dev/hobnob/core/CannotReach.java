@@ -1,16 +1,16 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.Trouble;
+import dev.hobnob.api.HobnobTrouble;
 
 /// A way did not lead to a host.
 final class CannotReach extends Exception {
 
-    private final transient Trouble trouble;
+    private final transient HobnobTrouble trouble;
 
-    CannotReach(Trouble.Kind kind, String details) {
+    CannotReach(HobnobTrouble.Kind kind, String details) {
         super(details, null, false, false);
-        this.trouble = new Trouble(kind, details);
+        this.trouble = new HobnobTrouble(kind, details);
     }
 
-    Trouble trouble() { return trouble; }
+    HobnobTrouble trouble() { return trouble; }
 }

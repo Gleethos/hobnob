@@ -1,6 +1,6 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.Protocol;
+import dev.hobnob.api.HobnobProtocol;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,13 +20,13 @@ final class ListenerBridge implements AutoCloseable {
     private static final int MILLIS_TO_CONNECT = 3_000;
 
     private final InetSocketAddress listener;
-    private final Protocol protocol;
+    private final HobnobProtocol protocol;
     private final Background background;
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
     private final Semaphore free = new Semaphore(STREAMS);
     private volatile boolean closed;
 
-    ListenerBridge(InetSocketAddress listener, Protocol protocol, Background background) {
+    ListenerBridge(InetSocketAddress listener, HobnobProtocol protocol, Background background) {
         this.listener = listener;
         this.protocol = protocol;
         this.background = background;

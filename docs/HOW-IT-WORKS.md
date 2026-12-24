@@ -13,7 +13,7 @@ To use Hobnob you need none of it: the API does not name any of the technologies
 
 ## Who is who
 
-An `Identity` is an Ed25519 key pair, made from a secret of 32 bytes. The `PeerId` is the public key, written in
+A `HobnobPeerSecret` is an Ed25519 private key of 32 bytes. The `HobnobPeerId` is its public key, written in
 Base32: 52 lowercase letters and digits. Because the peer id *is* the key, a guest needs no certificate and no server that
 vouches for a host: whoever answers has to prove that it has the secret key that belongs to the peer id.
 
@@ -27,7 +27,7 @@ servers of the Iroh project where they are, under their peer id, and guests ask 
 through their routers. If that fails, a public relay passes on what they send. The relay sees who talks to
 whom and how much, but not what.
 
-The name of the app's `Protocol` is the ALPN of the connection. A guest with another one is turned away during the handshake.
+The name of the app's `HobnobProtocol` is the ALPN of the connection. A guest with another one is turned away during the handshake.
 
 A host has room for 16 guests on this way. Further ones find no place, and come in on the slow way. When all places are taken,
 the host lets go of the guest that has been silent for the longest time, if that is 30 seconds for one that never got as far as the
@@ -54,7 +54,7 @@ directory behind, which holds nothing of use any more.
 ### Where to get the program
 
 Take the *Tor Expert Bundle* for each platform from <https://www.torproject.org/download/tor/>, check its signature or checksum, put it next to your
-app, and give the path of the file `tor` in it to `Settings.withSlowWayProgram`. The libraries of the bundle have to stay
+app, and give the path of the file `tor` in it to `HobnobSettings.withSlowWayProgram`. The libraries of the bundle have to stay
 next to the program. Hobnob's own build does this for its tests: `buildSrc/src/main/kotlin/FetchTor.kt` downloads the
 versions in `gradle/tor-bundles.properties` and refuses a file whose checksum is another one.
 
@@ -72,16 +72,16 @@ socket. Up to 16 sockets of the app can be open at a time. Sockets that have not
 
 **The bridge** opens a socket to the host's own listener for each stream. For guests of the fast way,
 that socket comes from an address such as `127.1.0.1`, a different one for each guest, so a listener can tell them
-apart and, for example, lock one out after too many wrong passwords. Somebody who makes a new identity for each attempt gets a new address
+apart and, for example, lock one out after too many wrong passwords. Somebody who makes a new secret, and so a new peer, for each attempt gets a new address
 each time, so this helps against impatience, but not against a password that is short enough to guess. Guests of the slow way are anonymous. They all
 come from `127.0.0.1`, and a host can give them a listener of their own.
 
 ### What is sent
 
-| Protocol         | Fast way                                             | Slow way                                        |
+| Protocol               | Fast way                                             | Slow way                                        |
 |------------------|------------------------------------------------------|-------------------------------------------------|
-| `Protocol.http`  | One QUIC stream for each socket, with HTTP/1.1 in it | One Tor stream for each socket, the same in it  |
-| `Protocol.bytes` | The same, with a greeting and frames                 | The same, with a greeting and frames            |
+| `HobnobProtocol.http`  | One QUIC stream for each socket, with HTTP/1.1 in it | One Tor stream for each socket, the same in it  |
+| `HobnobProtocol.bytes` | The same, with a greeting and frames                 | The same, with a greeting and frames            |
 
 HTTP is sent as it is, so that Natter and oillamp, from which Hobnob was made, understand it in the versions that do not have Hobnob
 yet.
@@ -111,7 +111,7 @@ stateDiagram-v2
 ```
 
 On the internet, the fast way usually answers within a second. The slow way takes 5 to 60 seconds, and longer when the host
-has only just begun to host. The times are those of `Patience.DEFAULT`.
+has only just begun to host. The times are those of `HobnobPatience.DEFAULT`.
 
 ## What an attacker can and cannot do
 
@@ -124,7 +124,7 @@ has only just begun to host. The times are those of `Patience.DEFAULT`.
   host's app has to decide whom it lets do what, as every server on the internet has to.
 - **A web page of the host** that the guest's app shows in a browser can read its own address, and so the password of the door. That gives it nothing it does
   not have: the door leads to its own host.
-- **Someone who gets the secret** of an identity *is* that peer from then on. Store it as you would store a password.
+- **Someone who gets the secret** of a peer *is* that peer from then on. Store it as you would store a password.
 
 ## Where it differs from Natter's and oillamp's own code
 

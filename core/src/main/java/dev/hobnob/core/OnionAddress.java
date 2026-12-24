@@ -1,6 +1,6 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.PeerId;
+import dev.hobnob.api.HobnobPeerId;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -17,7 +17,7 @@ record OnionAddress(String name) {
     private static final byte VERSION = 3;
     private static final int KEY_BYTES = 32;
 
-    static OnionAddress of(PeerId peer) {
+    static OnionAddress of(HobnobPeerId peer) {
         byte[] checksum = checksumOf(peer.publicKey());
         byte[] address = Arrays.copyOf(peer.publicKey(), KEY_BYTES + 3);
         address[KEY_BYTES] = checksum[0];

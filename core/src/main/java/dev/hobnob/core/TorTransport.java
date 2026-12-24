@@ -1,10 +1,10 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.Identity;
-import dev.hobnob.api.PeerId;
-import dev.hobnob.api.Protocol;
-import dev.hobnob.api.Readiness;
-import dev.hobnob.api.Trouble;
+import dev.hobnob.api.HobnobPeerSecret;
+import dev.hobnob.api.HobnobPeerId;
+import dev.hobnob.api.HobnobProtocol;
+import dev.hobnob.api.HobnobReadiness;
+import dev.hobnob.api.HobnobTrouble;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -20,8 +20,8 @@ import java.util.function.Consumer;
 /// through many networks that block the fast way, at the price of time.
 final class TorTransport implements Transport {
 
-    private final Identity identity;
-    private final Protocol protocol;
+    private final HobnobPeerSecret secret;
+    private final HobnobProtocol protocol;
     private final TorProgram program;
     private final Duration patience;
     private final Background background;
@@ -29,8 +29,8 @@ final class TorTransport implements Transport {
     private @Nullable Connector connector; // Guarded by the lock.
     private boolean closed; // Guarded by the lock.
 
-    TorTransport(Identity identity, Protocol protocol, TorProgram program, Duration patience, Background background) {
-        this.identity = identity;
+    TorTransport(HobnobPeerSecret secret, HobnobProtocol protocol, TorProgram program, Duration patience, Background background) {
+        this.secret = secret;
         this.protocol = protocol;
         this.program = program;
         this.patience = patience;
@@ -40,7 +40,7 @@ final class TorTransport implements Transport {
     /// A program that runs to take connections to hosts, at `socksPort`. All of them share it.
     private record Connector(TorProgram.Running tor, int socksPort) {}
 
-    @Override public Link reach(PeerId host) throws CannotReach, InterruptedException {
+    @Override public Link reach(HobnobPeerId host) throws CannotReach, InterruptedException {
         try {
             var link = new TorLink(runningConnector(), OnionAddress.of(host));
             link.reachHost();
@@ -48,7 +48,7 @@ final class TorTransport implements Transport {
         } catch (TorProblem problem) {
             throw new CannotReach(problem.trouble().kind(), problem.trouble().details());
         } catch (IOException | RuntimeException failed) {
-            throw new CannotReach(Trouble.Kind.FAILED, "Tor could not be started or used: " + TorProblem.reason(failed));
+            throw new CannotReach(HobnobTrouble.Kind.FAILED, "Tor could not be started or used: " + TorProblem.reason(failed));
         }
     }
 
@@ -73,8 +73,8 @@ final class TorTransport implements Transport {
         }
     }
 
-    @Override public Entrance letGuestsIn(InetSocketAddress listener, Consumer<Readiness> report) {
-        return new TorEntrance(identity, protocol, program, listener, background, report);
+    @Override public Entrance letGuestsIn(InetSocketAddress listener, Consumer<HobnobReadiness> report) {
+        return new TorEntrance(secret, protocol, program, listener, background, report);
     }
 
     @Override public void close() {

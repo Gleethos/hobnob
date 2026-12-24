@@ -1,15 +1,15 @@
 package hobnob
 
-import dev.hobnob.api.Command
-import dev.hobnob.api.Connection
+import dev.hobnob.api.HobnobCommand
+import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
-import dev.hobnob.api.Hosting
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.LocalDoor
-import dev.hobnob.api.Network.Obstacle
-import dev.hobnob.api.Patience
-import dev.hobnob.api.Way
+import dev.hobnob.api.HobnobHosting
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobDoor
+import dev.hobnob.api.HobnobNetwork.Obstacle
+import dev.hobnob.api.HobnobPatience
+import dev.hobnob.api.HobnobWay
 import spock.lang.Narrative
 import spock.lang.Rollup
 import spock.lang.Subject
@@ -37,17 +37,17 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             connection, so the peer id is right and the networks get along, and it is worth trying again.
         """
         given: 'a guest that is connected to a host and has a socket open, on which nothing is said'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.silent()).address))
-            var guest = open(Identity.random(), CHESS)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.silent()).address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
             var socket = enter(door)
 
         when: 'the app of the host closes its Hobnob'
             host.close()
 
         then: 'the connection of the guest is lost'
-            soon.eventually { assert guest.state().connectionTo(host.state().self()).get() == new Connection.Lost() }
+            soon.eventually { assert guest.state().connectionTo(host.state().self()).get() == new HobnobConnection.Lost() }
 
         and: 'its socket has ended, and the door does not take new ones'
             isOver(socket)
@@ -67,11 +67,11 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
                 mayGoOn.acquire()
                 say(socket, 'and the other half')
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(camera.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(camera.address))
         and: 'a guest with two sockets, on each of which the first half has arrived'
-            var guest = open(Identity.random(), CHESS)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
             var first = enter(door)
             var firstHalf = new String(first.inputStream.readNBytes(19), 'UTF-8')
             var second = enter(door)
@@ -106,10 +106,10 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
                 atServer << socket
                 isOver.await()
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(server.address))
-            var guest = open(Identity.random(), CHESS)
-            var sockets = [guest: enter((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes), host: atServer.take()]
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var sockets = [guest: enter((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes), host: atServer.take()]
 
         when: 'the socket of the #one is broken off, as the system does it with those of a program that crashed'
             sockets[one].setSoLinger(true, 0)
@@ -132,44 +132,44 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
 
     def 'A guest that lost its connection gets a new one from the same host'() {
         reportInfo """
-            Ada opens her app again. She is the same peer as before, because her app kept her identity. Ben's app tells its Hobnob to
-            connect once more, to the same `PeerId`, and gets a new door.
+            Ada opens her app again. She is the same peer as before, because her app kept her secret. Ben's app tells its Hobnob to
+            connect once more, to the same `HobnobPeerId`, and gets a new door.
         """
         given: 'a guest that lost the connection to Ada, because she closed her app'
-            var ada = Identity.random()
+            var ada = HobnobPeerSecret.random()
             var chessProgram = closedLater(TcpServer.shouting())
             var earlier = open(ada, CHESS)
-            startHosting(earlier, Listeners.at(chessProgram.address))
-            var guest = open(Identity.random(), CHESS)
-            var earlierDoor = (connect(guest, ada.peerId()) as Connection.Connected).door()
+            startHosting(earlier, HobnobListeners.at(chessProgram.address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var earlierDoor = (connect(guest, ada.peerId()) as HobnobConnection.Connected).door()
             earlier.close()
-            soon.eventually { assert guest.state().connectionTo(ada.peerId()).get() == new Connection.Lost() }
+            soon.eventually { assert guest.state().connectionTo(ada.peerId()).get() == new HobnobConnection.Lost() }
 
         when: 'Ada opens her app again, and the guest connects again'
-            startHosting(open(ada, CHESS), Listeners.at(chessProgram.address))
-            var connection = connect(guest, ada.peerId()) as Connection.Connected
+            startHosting(open(ada, CHESS), HobnobListeners.at(chessProgram.address))
+            var connection = connect(guest, ada.peerId()) as HobnobConnection.Connected
 
         then: 'there is another door, and it leads to Ada'
             connection.door() != earlierDoor
-            var socket = enter(connection.door() as LocalDoor.Bytes)
+            var socket = enter(connection.door() as HobnobDoor.Bytes)
             sayAndFinish(socket, 'welcome back')
             readAll(socket) == 'WELCOME BACK'
     }
 
     def 'A guest that disconnects forgets the host, and its door shuts'() {
         reportInfo """
-            `Command.Disconnect` is for when the app needs the host no more. The host then disappears from the
+            `HobnobCommand.Disconnect` is for when the app needs the host no more. The host then disappears from the
             state, as if the guest had never been there, and what is still open ends.
         """
         given: 'a guest that is connected and has a socket open'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.silent()).address))
-            var guest = open(Identity.random(), CHESS)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.silent()).address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
             var socket = enter(door)
 
         when: 'its app tells it to disconnect'
-            guest.tell(new Command.Disconnect(host.state().self()))
+            guest.tell(new HobnobCommand.Disconnect(host.state().self()))
 
         then: 'the host is not in the state any more, at once'
             guest.state().connectionTo(host.state().self()).empty
@@ -185,18 +185,18 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             again and again can start over: disconnect, and connect right after it. It does not have to wait in between.
         """
         given: 'a guest that is connected'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
-            var guest = open(Identity.random(), CHESS)
-            var before = connect(guest, host.state().self()) as Connection.Connected
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var before = connect(guest, host.state().self()) as HobnobConnection.Connected
 
         when: 'its app tells it to disconnect, and to connect'
-            guest.tell(new Command.Disconnect(host.state().self()))
-            var after = connect(guest, host.state().self()) as Connection.Connected
+            guest.tell(new HobnobCommand.Disconnect(host.state().self()))
+            var after = connect(guest, host.state().self()) as HobnobConnection.Connected
 
         then: 'it is connected again, through another door that works'
             after.door() != before.door()
-            var socket = enter(after.door() as LocalDoor.Bytes)
+            var socket = enter(after.door() as HobnobDoor.Bytes)
             sayAndFinish(socket, 'again')
             readAll(socket) == 'AGAIN'
     }
@@ -208,15 +208,15 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             yet. The attempt ends right away, and Hobnob does not go on to the slow way.
         """
         given: 'a guest that tries the fast way, which is blocked, and is ready to wait a minute for it'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
-            var veryPatient = new Patience(Duration.ofMinutes(1), Duration.ofMinutes(1))
-            var guest = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), veryPatient)
-            guest.tell(new Command.Connect(host.state().self()))
-            assert guest.state().connectionTo(host.state().self()).get() == new Connection.Connecting(Way.FAST)
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
+            var veryPatient = new HobnobPatience(Duration.ofMinutes(1), Duration.ofMinutes(1))
+            var guest = open(HobnobPeerSecret.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), veryPatient)
+            guest.tell(new HobnobCommand.Connect(host.state().self()))
+            assert guest.state().connectionTo(host.state().self()).get() == new HobnobConnection.Connecting(HobnobWay.FAST)
 
         when: 'the app tells it to disconnect, and closes it'
-            guest.tell(new Command.Disconnect(host.state().self()))
+            guest.tell(new HobnobCommand.Disconnect(host.state().self()))
             var start = System.nanoTime()
             guest.close()
 
@@ -231,28 +231,28 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             Hobnob is done with the one before.
         """
         given: 'a host, and a guest'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
-            var guest = open(Identity.random(), CHESS)
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
 
         when: 'the app of the guest tells it 50 times to connect and to disconnect, and then to connect'
             50.times {
-                guest.tell(new Command.Connect(host.state().self()))
-                guest.tell(new Command.Disconnect(host.state().self()))
+                guest.tell(new HobnobCommand.Connect(host.state().self()))
+                guest.tell(new HobnobCommand.Disconnect(host.state().self()))
             }
-            var connection = connect(guest, host.state().self()) as Connection.Connected
+            var connection = connect(guest, host.state().self()) as HobnobConnection.Connected
 
         then: 'it is connected, and gets an answer'
-            var socket = enter(connection.door() as LocalDoor.Bytes)
+            var socket = enter(connection.door() as HobnobDoor.Bytes)
             sayAndFinish(socket, 'made up my mind')
             readAll(socket) == 'MADE UP MY MIND'
 
         when: 'the app tells it once more to disconnect'
-            guest.tell(new Command.Disconnect(host.state().self()))
+            guest.tell(new HobnobCommand.Disconnect(host.state().self()))
 
         then: 'it is not connected, and that stays so'
             guest.state().connections().empty
-            soon.eventually { assert isShut(connection.door() as LocalDoor.Bytes) }
+            soon.eventually { assert isShut(connection.door() as HobnobDoor.Bytes) }
             guest.state().connections().empty
     }
 
@@ -262,31 +262,31 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             change nothing. Closing it a second time does no harm, which is handy when several parts of an app clean up.
         """
         given: 'a peer that is both a host, and a guest with a socket open'
-            var friend = open(Identity.random(), CHESS)
-            startHosting(friend, Listeners.at(closedLater(TcpServer.silent()).address))
-            var listeners = Listeners.at(closedLater(TcpServer.silent()).address)
-            var peer = open(Identity.random(), CHESS)
+            var friend = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(friend, HobnobListeners.at(closedLater(TcpServer.silent()).address))
+            var listeners = HobnobListeners.at(closedLater(TcpServer.silent()).address)
+            var peer = open(HobnobPeerSecret.random(), CHESS)
             startHosting(peer, listeners)
-            var door = (connect(peer, friend.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var door = (connect(peer, friend.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
             var socket = enter(door)
 
         when: 'its app closes it'
             peer.close()
 
         then: 'it neither hosts nor is connected, its door is shut and the socket has ended'
-            peer.state().hosting() == new Hosting.Off()
+            peer.state().hosting() == new HobnobHosting.Off()
             peer.state().connections().empty
             isShut(door)
             isOver(socket)
 
         when: 'the app closes it once more, and tells it to do something'
             peer.close()
-            peer.tell(new Command.StartHosting(listeners))
-            peer.tell(new Command.Connect(friend.state().self()))
+            peer.tell(new HobnobCommand.StartHosting(listeners))
+            peer.tell(new HobnobCommand.Connect(friend.state().self()))
 
         then: 'nothing happens'
             noExceptionThrown()
-            peer.state().hosting() == new Hosting.Off()
+            peer.state().hosting() == new HobnobHosting.Off()
             peer.state().connections().empty
     }
 
@@ -297,20 +297,20 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             when the host is closed, no note of it is left.
         """
         given: 'a guest that would try the blocked fast way for a minute'
-            var veryPatient = new Patience(Duration.ofMinutes(1), Duration.ofMinutes(1))
-            var guest = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), veryPatient)
+            var veryPatient = new HobnobPatience(Duration.ofMinutes(1), Duration.ofMinutes(1))
+            var guest = open(HobnobPeerSecret.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), veryPatient)
 
         when: 'its app tells it to connect and closes it #millis milliseconds later, and does the same with a host'
-            var host = open(Identity.random(), CHESS)
-            host.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
-            guest.tell(new Command.Connect(host.state().self()))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            host.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.silent()).address)))
+            guest.tell(new HobnobCommand.Connect(host.state().self()))
             Thread.sleep(millis)
             var start = System.nanoTime()
             [host, guest]*.close()
 
         then: 'this takes less than 10 seconds, the state is empty, and there is no note'
             Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(10)
-            host.state().hosting() == new Hosting.Off()
+            host.state().hosting() == new HobnobHosting.Off()
             guest.state().connections().empty
             noticeBoard.toFile().list().length == 0
 
@@ -325,11 +325,11 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             interruption is not lost: the thread is still interrupted afterwards.
         """
         given: 'a peer that is both a host, and a guest with a socket open'
-            var friend = open(Identity.random(), CHESS)
-            startHosting(friend, Listeners.at(closedLater(TcpServer.silent()).address))
-            var peer = open(Identity.random(), CHESS)
-            startHosting(peer, Listeners.at(closedLater(TcpServer.silent()).address))
-            var door = (connect(peer, friend.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var friend = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(friend, HobnobListeners.at(closedLater(TcpServer.silent()).address))
+            var peer = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(peer, HobnobListeners.at(closedLater(TcpServer.silent()).address))
+            var door = (connect(peer, friend.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
             enter(door)
 
         when: 'three threads of its app close it at the same time, and each of them is interrupted'
@@ -361,7 +361,7 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
     }
 
     /** Whether nobody listens at `door` any more. */
-    private static boolean isShut(LocalDoor.Bytes door) {
+    private static boolean isShut(HobnobDoor.Bytes door) {
         try {
             new Socket(door.address().address, door.address().port).close()
             return false

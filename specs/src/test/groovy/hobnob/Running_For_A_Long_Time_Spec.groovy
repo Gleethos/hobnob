@@ -2,12 +2,12 @@ package hobnob
 
 import com.sun.management.HotSpotDiagnosticMXBean
 import com.sun.management.UnixOperatingSystemMXBean
-import dev.hobnob.api.Command
-import dev.hobnob.api.Connection
+import dev.hobnob.api.HobnobCommand
+import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.LocalDoor
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobDoor
 import spock.lang.Narrative
 import spock.lang.Subject
 import spock.lang.Title
@@ -32,10 +32,10 @@ class Running_For_A_Long_Time_Spec extends HobnobSpecification {
             var server = closedLater(new TcpServer({ Socket socket ->
                 for (int next; (next = socket.inputStream.read()) >= 0 && next != ('l' as char) as int; ) socket.outputStream.write(next)
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(server.address))
-            var guest = open(Identity.random(), CHESS)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
         and: 'four ways in which a socket may end'
             var ends = [
                     { Socket socket -> sayAndFinish(socket, 'the guest finishes'); readAll(socket) },
@@ -80,14 +80,14 @@ class Running_For_A_Long_Time_Spec extends HobnobSpecification {
     def 'Hosting, connecting and disconnecting again and again leaves nothing behind'() {
         given: 'two peers, and what they do again and again'
             var server = closedLater(TcpServer.shouting())
-            var host = open(Identity.random(), CHESS)
-            var guest = open(Identity.random(), CHESS)
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            var guest = open(HobnobPeerSecret.random(), CHESS)
             var meet = {
-                startHosting(host, Listeners.at(server.address))
-                var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+                startHosting(host, HobnobListeners.at(server.address))
+                var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
                 new Socket(door.address().address, door.address().port).withCloseable { it.outputStream.write(door.greeting()) }
-                guest.tell(new Command.Disconnect(host.state().self()))
-                host.tell(new Command.StopHosting())
+                guest.tell(new HobnobCommand.Disconnect(host.state().self()))
+                host.tell(new HobnobCommand.StopHosting())
             }
 
         when: 'they have done so 5 times, and somebody counts what is open'

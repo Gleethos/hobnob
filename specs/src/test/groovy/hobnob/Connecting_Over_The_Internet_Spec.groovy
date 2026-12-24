@@ -1,17 +1,17 @@
 package hobnob
 
-import dev.hobnob.api.Command
-import dev.hobnob.api.Connection
+import dev.hobnob.api.HobnobCommand
+import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.LocalDoor
-import dev.hobnob.api.Network
-import dev.hobnob.api.Network.Obstacle
-import dev.hobnob.api.Protocol
-import dev.hobnob.api.Settings
-import dev.hobnob.api.Trouble
-import dev.hobnob.api.Way
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobDoor
+import dev.hobnob.api.HobnobNetwork
+import dev.hobnob.api.HobnobNetwork.Obstacle
+import dev.hobnob.api.HobnobProtocol
+import dev.hobnob.api.HobnobSettings
+import dev.hobnob.api.HobnobTrouble
+import dev.hobnob.api.HobnobWay
 import spock.lang.Narrative
 import spock.lang.Requires
 import spock.lang.Rollup
@@ -45,20 +45,20 @@ class Connecting_Over_The_Internet_Spec extends HobnobSpecification {
             the networks allow it, the two then talk directly, and otherwise through a relay, which cannot read what it passes on.
         """
         given: 'a host on the internet with a server that answers in uppercase'
-            var host = open(Settings.of(Identity.random(), protocol).withSlowWayProgram(PROGRAM))
-            host.tell(new Command.StartHosting(Listeners.at(closedLater(server()).address)))
+            var host = open(HobnobSettings.of(HobnobPeerSecret.random(), protocol).withSlowWayProgram(PROGRAM))
+            host.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(server()).address)))
 
         when: 'a guest on the internet connects to its peer id'
-            var guest = open(Settings.of(Identity.random(), protocol).withSlowWayProgram(PROGRAM))
-            var connection = connectEventually(guest, host, Way.FAST)
+            var guest = open(HobnobSettings.of(HobnobPeerSecret.random(), protocol).withSlowWayProgram(PROGRAM))
+            var connection = connectEventually(guest, host, HobnobWay.FAST)
 
         then: 'the server of the host answers'
             talk(connection.door()) == answer
 
         where:
             kind          | protocol                          | server                                    | answer
-            'their own'   | Protocol.bytes('hobnob-spec/1')   | { TcpServer.shouting() }                  | 'HELLO'
-            'HTTP'        | Protocol.http('hobnob-web/1')     | { new WebServer('/hello': 'Hi there') }   | 'Hi there'
+            'their own'   | HobnobProtocol.bytes('hobnob-spec/1')   | { TcpServer.shouting() }                  | 'HELLO'
+            'HTTP'        | HobnobProtocol.http('hobnob-web/1')     | { new WebServer('/hello': 'Hi there') }   | 'Hi there'
     }
 
     @Rollup
@@ -68,13 +68,13 @@ class Connecting_Over_The_Internet_Spec extends HobnobSpecification {
             same peer id. This may take a minute, and more when the host has just started.
         """
         given: 'a host on the internet'
-            var host = open(Settings.of(Identity.random(), protocol).withSlowWayProgram(PROGRAM))
-            host.tell(new Command.StartHosting(Listeners.at(closedLater(server()).address)))
+            var host = open(HobnobSettings.of(HobnobPeerSecret.random(), protocol).withSlowWayProgram(PROGRAM))
+            host.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(server()).address)))
 
         when: 'a guest whose fast way is blocked connects to its peer id'
-            var guest = open(Settings.of(Identity.random(), protocol).withSlowWayProgram(PROGRAM)
-                    .withNetwork(Network.internet().with(Obstacle.FAST_WAY_BLOCKED)))
-            var connection = connectEventually(guest, host, Way.SLOW)
+            var guest = open(HobnobSettings.of(HobnobPeerSecret.random(), protocol).withSlowWayProgram(PROGRAM)
+                    .withNetwork(HobnobNetwork.internet().with(Obstacle.FAST_WAY_BLOCKED)))
+            var connection = connectEventually(guest, host, HobnobWay.SLOW)
 
         then: 'the server of the host answers, on one socket after the other'
             talk(connection.door()) == answer
@@ -82,8 +82,8 @@ class Connecting_Over_The_Internet_Spec extends HobnobSpecification {
 
         where:
             kind          | protocol                          | server                                    | answer
-            'their own'   | Protocol.bytes('hobnob-spec/1')   | { TcpServer.shouting() }                  | 'HELLO'
-            'HTTP'        | Protocol.http('hobnob-web/1')     | { new WebServer('/hello': 'Hi there') }   | 'Hi there'
+            'their own'   | HobnobProtocol.bytes('hobnob-spec/1')   | { TcpServer.shouting() }                  | 'HELLO'
+            'HTTP'        | HobnobProtocol.http('hobnob-web/1')     | { new WebServer('/hello': 'Hi there') }   | 'Hi there'
     }
 
     def 'A guest that speaks another protocol is turned away on the slow way too'() {
@@ -92,39 +92,39 @@ class Connecting_Over_The_Internet_Spec extends HobnobSpecification {
             itself asks. The guest is only connected when the host has answered with the same name.
         """
         given: 'a host on the internet that speaks version 2 of a protocol'
-            var host = open(Settings.of(Identity.random(), Protocol.bytes('hobnob-spec/2')).withSlowWayProgram(PROGRAM))
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var host = open(HobnobSettings.of(HobnobPeerSecret.random(), HobnobProtocol.bytes('hobnob-spec/2')).withSlowWayProgram(PROGRAM))
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
         and: 'the network of a guest that has only the slow way'
-            var network = Network.internet().with(Obstacle.FAST_WAY_BLOCKED)
+            var network = HobnobNetwork.internet().with(Obstacle.FAST_WAY_BLOCKED)
 
         when: 'a guest that speaks version 2 connects, which shows that others can find the host'
-            connectEventually(open(Settings.of(Identity.random(), Protocol.bytes('hobnob-spec/2')).withSlowWayProgram(PROGRAM).withNetwork(network)), host, Way.SLOW)
+            connectEventually(open(HobnobSettings.of(HobnobPeerSecret.random(), HobnobProtocol.bytes('hobnob-spec/2')).withSlowWayProgram(PROGRAM).withNetwork(network)), host, HobnobWay.SLOW)
         and: 'a guest that speaks version 1 connects'
-            var guest = open(Settings.of(Identity.random(), Protocol.bytes('hobnob-spec/1')).withSlowWayProgram(PROGRAM).withNetwork(network))
-            guest.tell(new Command.Connect(host.state().self()))
-            eventually.eventually { assert !(guest.state().connectionTo(host.state().self()).get() instanceof Connection.Connecting) }
+            var guest = open(HobnobSettings.of(HobnobPeerSecret.random(), HobnobProtocol.bytes('hobnob-spec/1')).withSlowWayProgram(PROGRAM).withNetwork(network))
+            guest.tell(new HobnobCommand.Connect(host.state().self()))
+            eventually.eventually { assert !(guest.state().connectionTo(host.state().self()).get() instanceof HobnobConnection.Connecting) }
 
         then: 'it does not get in, and not because nobody answered'
-            (guest.state().connectionTo(host.state().self()).get() as Connection.Unreachable).slowWay().kind() == Trouble.Kind.FAILED
+            (guest.state().connectionTo(host.state().self()).get() as HobnobConnection.Unreachable).slowWay().kind() == HobnobTrouble.Kind.FAILED
     }
 
     /** Has `guest` connect until it is connected on `way`, as an app would that tries again. */
-    private Connection.Connected connectEventually(Hobnob guest, Hobnob host, Way way) {
+    private HobnobConnection.Connected connectEventually(Hobnob guest, Hobnob host, HobnobWay way) {
         var id = host.state().self()
         eventually.eventually {
             var connection = guest.state().connectionTo(id).orElse(null)
-            if (connection instanceof Connection.Connected && connection.way() != way) guest.tell(new Command.Disconnect(id))
-            guest.tell(new Command.Connect(id))
-            assert (connection as Connection.Connected).way() == way
+            if (connection instanceof HobnobConnection.Connected && connection.way() != way) guest.tell(new HobnobCommand.Disconnect(id))
+            guest.tell(new HobnobCommand.Connect(id))
+            assert (connection as HobnobConnection.Connected).way() == way
         }
-        return guest.state().connectionTo(id).get() as Connection.Connected
+        return guest.state().connectionTo(id).get() as HobnobConnection.Connected
     }
 
-    private String talk(LocalDoor door) {
+    private String talk(HobnobDoor door) {
         switch (door) {
-            case LocalDoor.Http: return (door as LocalDoor.Http).base().resolve('hello').toURL().text
-            case LocalDoor.Bytes:
-                var socket = enter(door as LocalDoor.Bytes)
+            case HobnobDoor.Http: return (door as HobnobDoor.Http).base().resolve('hello').toURL().text
+            case HobnobDoor.Bytes:
+                var socket = enter(door as HobnobDoor.Bytes)
                 socket.soTimeout = 60_000
                 sayAndFinish(socket, 'hello')
                 return readAll(socket)

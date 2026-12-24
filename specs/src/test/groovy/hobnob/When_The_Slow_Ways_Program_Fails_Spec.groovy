@@ -1,17 +1,17 @@
 package hobnob
 
-import dev.hobnob.api.Command
-import dev.hobnob.api.Connection
+import dev.hobnob.api.HobnobCommand
+import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
-import dev.hobnob.api.Hosting
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.Network
-import dev.hobnob.api.Network.Obstacle
-import dev.hobnob.api.Readiness
-import dev.hobnob.api.Settings
-import dev.hobnob.api.Trouble
-import dev.hobnob.api.Way
+import dev.hobnob.api.HobnobHosting
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobNetwork
+import dev.hobnob.api.HobnobNetwork.Obstacle
+import dev.hobnob.api.HobnobReadiness
+import dev.hobnob.api.HobnobSettings
+import dev.hobnob.api.HobnobTrouble
+import dev.hobnob.api.HobnobWay
 import org.spockframework.runtime.model.parallel.ExecutionMode
 import spock.lang.Execution
 import spock.lang.Narrative
@@ -50,8 +50,8 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
             var peer = open(withProgram(program))
 
         when: 'its app tells it to host, and to connect to somebody'
-            peer.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
-            var connection = connect(peer, Identity.random().peerId()) as Connection.Unreachable
+            peer.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.silent()).address)))
+            var connection = connect(peer, HobnobPeerSecret.random().peerId()) as HobnobConnection.Unreachable
 
         then: 'the state says for both that the slow way does not work, and why'
             connection.slowWay().kind() == kind
@@ -65,12 +65,12 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
 
         where:
             does                                      | commands                                                    || kind
-            'ends right away'                         | 'exit 1'                                                    || Trouble.Kind.FAILED
-            'says nothing'                            | ''                                                          || Trouble.Kind.TIMED_OUT
-            'names something that is not a port'      | takesCommandsAt('somewhere')                                || Trouble.Kind.TIMED_OUT
-            'names a port that cannot exist'          | takesCommandsAt(99_999)                                     || Trouble.Kind.FAILED
-            'names a port at which nobody listens'    | takesCommandsAt(9)                                          || Trouble.Kind.FAILED
-            'names a port and ends'                   | takesCommandsAt(9) + '; exit 0'                             || Trouble.Kind.FAILED
+            'ends right away'                         | 'exit 1'                                                    || HobnobTrouble.Kind.FAILED
+            'says nothing'                            | ''                                                          || HobnobTrouble.Kind.TIMED_OUT
+            'names something that is not a port'      | takesCommandsAt('somewhere')                                || HobnobTrouble.Kind.TIMED_OUT
+            'names a port that cannot exist'          | takesCommandsAt(99_999)                                     || HobnobTrouble.Kind.FAILED
+            'names a port at which nobody listens'    | takesCommandsAt(9)                                          || HobnobTrouble.Kind.FAILED
+            'names a port and ends'                   | takesCommandsAt(9) + '; exit 0'                             || HobnobTrouble.Kind.FAILED
     }
 
     @Rollup
@@ -81,8 +81,8 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
             var peer = open(withProgram(program))
 
         when: 'its app tells it to host, and to connect to somebody'
-            peer.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
-            var connection = connect(peer, Identity.random().peerId()) as Connection.Unreachable
+            peer.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.silent()).address)))
+            var connection = connect(peer, HobnobPeerSecret.random().peerId()) as HobnobConnection.Unreachable
 
         then: 'the state says for both that the slow way does not work, and why'
             connection.slowWay().kind() == kind
@@ -96,12 +96,12 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
 
         where:
             does                                     | answer                                                                                                   || kind
-            'refuses all of them'                    | { '515 No\r\n' }                                                                                         || Trouble.Kind.FAILED
-            'never answers'                          | { '' }                                                                                                   || Trouble.Kind.TIMED_OUT
-            'answers without an end'                 | { 'x' * 10_000 }                                                                                         || Trouble.Kind.FAILED
-            'hangs up'                               | { throw new IOException('It hangs up.') }                                                                || Trouble.Kind.FAILED
-            'does not know its own ports'            | { it.startsWith('GETINFO') ? '250-net/listeners/socks=""\r\n250 OK\r\n' : '250 OK\r\n' }                 || Trouble.Kind.FAILED
-            'leads guests to a port that cannot exist' | { it.startsWith('GETINFO') ? '250-net/listeners/socks="127.0.0.1:99999"\r\n250 OK\r\n' : '250 OK\r\n' } || Trouble.Kind.FAILED
+            'refuses all of them'                    | { '515 No\r\n' }                                                                                         || HobnobTrouble.Kind.FAILED
+            'never answers'                          | { '' }                                                                                                   || HobnobTrouble.Kind.TIMED_OUT
+            'answers without an end'                 | { 'x' * 10_000 }                                                                                         || HobnobTrouble.Kind.FAILED
+            'hangs up'                               | { throw new IOException('It hangs up.') }                                                                || HobnobTrouble.Kind.FAILED
+            'does not know its own ports'            | { it.startsWith('GETINFO') ? '250-net/listeners/socks=""\r\n250 OK\r\n' : '250 OK\r\n' }                 || HobnobTrouble.Kind.FAILED
+            'leads guests to a port that cannot exist' | { it.startsWith('GETINFO') ? '250-net/listeners/socks="127.0.0.1:99999"\r\n250 OK\r\n' : '250 OK\r\n' } || HobnobTrouble.Kind.FAILED
     }
 
     def 'A host does not believe a program that lets guests in under another peer id'() {
@@ -110,14 +110,14 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
             all is well. So Hobnob compares the two, and the slow way does not become `Ready`.
         """
         given: 'a program that lets guests in under the peer id of somebody else'
-            var program = closedLater(new StandInProgram(noticeBoard, Identity.random().peerId()))
+            var program = closedLater(new StandInProgram(noticeBoard, HobnobPeerSecret.random().peerId()))
             var peer = open(withProgram(program.path))
 
         when: 'the app tells its peer to host'
-            peer.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
+            peer.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.silent()).address)))
 
         then: 'the state says that the slow way did not work'
-            soon.eventually { assert slowWayInto(peer).why().kind() == Trouble.Kind.FAILED }
+            soon.eventually { assert slowWayInto(peer).why().kind() == HobnobTrouble.Kind.FAILED }
     }
 
     def 'A program that does not want to end is ended all the same'() {
@@ -126,10 +126,10 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
             nothing that Hobnob started runs any more, whatever happens.
         """
         given: 'a host whose program does not react when somebody asks it to end'
-            var identity = Identity.random()
-            var program = closedLater(new StandInProgram(noticeBoard, identity.peerId(), STUBBORN))
-            var peer = open(withProgram(program.path, identity))
-            startHosting(peer, Listeners.at(closedLater(TcpServer.silent()).address), [Way.SLOW])
+            var secret = HobnobPeerSecret.random()
+            var program = closedLater(new StandInProgram(noticeBoard, secret.peerId(), STUBBORN))
+            var peer = open(withProgram(program.path, secret))
+            startHosting(peer, HobnobListeners.at(closedLater(TcpServer.silent()).address), [HobnobWay.SLOW])
 
         when: 'the app closes its peer'
             var start = System.nanoTime()
@@ -146,20 +146,20 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
             before is over, before it hosts with new listeners. This is so also when the listeners change again in the meantime.
         """
         given: 'a host whose program takes 2 seconds to end'
-            var identity = Identity.random()
-            var program = closedLater(new StandInProgram(noticeBoard, identity.peerId(), STUBBORN))
-            var peer = open(withProgram(program.path, identity))
-            startHosting(peer, Listeners.at(closedLater(TcpServer.silent()).address), [Way.SLOW])
+            var secret = HobnobPeerSecret.random()
+            var program = closedLater(new StandInProgram(noticeBoard, secret.peerId(), STUBBORN))
+            var peer = open(withProgram(program.path, secret))
+            startHosting(peer, HobnobListeners.at(closedLater(TcpServer.silent()).address), [HobnobWay.SLOW])
 
         when: 'its app tells it to use other listeners, and right after that to use others again'
-            peer.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
-            peer.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
+            peer.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.silent()).address)))
+            peer.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.silent()).address)))
 
         and: 'somebody counts the programs until the way in is ready again'
             var counts = []
             soon.eventually {
                 counts << program.running().size()
-                assert (peer.state().hosting() as Hosting.On).slowWay() == new Readiness.Ready()
+                assert (peer.state().hosting() as HobnobHosting.On).slowWay() == new HobnobReadiness.Ready()
             }
 
         then: 'there was never more than one'
@@ -170,8 +170,8 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
         given: 'a peer whose program says nothing, and which has started it both for hosting and for connecting'
             var program = script(noticeBoard, '')
             var peer = open(withProgram(program))
-            peer.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
-            peer.tell(new Command.Connect(Identity.random().peerId()))
+            peer.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.silent()).address)))
+            peer.tell(new HobnobCommand.Connect(HobnobPeerSecret.random().peerId()))
             soon.eventually { assert StandInProgram.running(program).size() == 2 }
 
         when: 'its app closes it'
@@ -186,12 +186,12 @@ class When_The_Slow_Ways_Program_Fails_Spec extends HobnobSpecification {
     /** For a script: goes on also when it is asked to end. */
     private static final String STUBBORN = 'trap "" TERM\nwhile :; do sleep 0.2; done'
 
-    private static Settings withProgram(Path program, Identity identity = Identity.random()) {
-        Settings.of(identity, CHESS)
-                .withNetwork(Network.internet().with(Obstacle.FAST_WAY_BLOCKED))
+    private static HobnobSettings withProgram(Path program, HobnobPeerSecret secret = HobnobPeerSecret.random()) {
+        HobnobSettings.of(secret, CHESS)
+                .withNetwork(HobnobNetwork.internet().with(Obstacle.FAST_WAY_BLOCKED))
                 .withPatience(IMPATIENT)
                 .withSlowWayProgram(program)
     }
 
-    private static Readiness.TryingAgain slowWayInto(Hobnob peer) { (peer.state().hosting() as Hosting.On).slowWay() as Readiness.TryingAgain }
+    private static HobnobReadiness.TryingAgain slowWayInto(Hobnob peer) { (peer.state().hosting() as HobnobHosting.On).slowWay() as HobnobReadiness.TryingAgain }
 }

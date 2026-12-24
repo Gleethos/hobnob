@@ -1,7 +1,7 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.LocalDoor;
-import dev.hobnob.api.Protocol;
+import dev.hobnob.api.HobnobDoor;
+import dev.hobnob.api.HobnobProtocol;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -24,7 +24,7 @@ final class Door implements AutoCloseable {
     private static final Duration TIME_FOR_PASSWORD = Duration.ofSeconds(5);
 
     private final Link link;
-    private final Protocol protocol;
+    private final HobnobProtocol protocol;
     private final Background background;
     private final DoorPassword password = DoorPassword.random();
     private final ServerSocket entry;
@@ -34,7 +34,7 @@ final class Door implements AutoCloseable {
     private final Semaphore freeForApp = new Semaphore(SOCKETS);
 
     /// Opens a door to `link`, which belongs to the door from then on.
-    Door(Link link, Protocol protocol, Background background) throws IOException {
+    Door(Link link, HobnobProtocol protocol, Background background) throws IOException {
         this.link = link;
         this.protocol = protocol;
         this.background = background;
@@ -42,10 +42,10 @@ final class Door implements AutoCloseable {
         background.start("door", this::acceptSockets);
     }
 
-    LocalDoor address() {
+    HobnobDoor address() {
         return switch (protocol.traffic()) {
-            case HTTP -> new LocalDoor.Http(URI.create("http://127.0.0.1:" + entry.getLocalPort() + password.pathPrefix()));
-            case BYTES -> new LocalDoor.Bytes(new InetSocketAddress(entry.getInetAddress(), entry.getLocalPort()), password.text());
+            case HTTP -> new HobnobDoor.Http(URI.create("http://127.0.0.1:" + entry.getLocalPort() + password.pathPrefix()));
+            case BYTES -> new HobnobDoor.Bytes(new InetSocketAddress(entry.getInetAddress(), entry.getLocalPort()), password.text());
         };
     }
 

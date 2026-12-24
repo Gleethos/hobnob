@@ -10,15 +10,15 @@ is encrypted from one device to the other, always.
 
 ```java
 // Ada's app has a server socket on her own device, as any program can have one. She lets others come to it:
-var ada = HobnobCore.open(Settings.of(Identity.random(), Protocol.bytes("my-chess/1")));
-ada.tell(new Command.StartHosting(Listeners.at(new InetSocketAddress("127.0.0.1", 5000))));
+var ada = HobnobCore.open(HobnobSettings.of(HobnobPeerSecret.random(), HobnobProtocol.bytes("my-chess/1")));
+ada.tell(new HobnobCommand.StartHosting(HobnobListeners.at(new InetSocketAddress("127.0.0.1", 5000))));
 String forQrCode = ada.state().self().text(); // such as "lou2olijaglqtf7vtvvnnyf7sk5c5qswoeaih2mc3yvfpeqbadaq"
 ```
 
 ```java
 // Ben's app reads the QR code, and connects:
-var ben = HobnobCore.open(Settings.of(Identity.random(), Protocol.bytes("my-chess/1")));
-ben.tell(new Command.Connect(new PeerId(fromQrCode)));
+var ben = HobnobCore.open(HobnobSettings.of(HobnobPeerSecret.random(), HobnobProtocol.bytes("my-chess/1")));
+ben.tell(new HobnobCommand.Connect(new HobnobPeerId(fromQrCode)));
 ```
 
 A moment later, Ben's app has an address on *his own* device, and a socket that it opens there comes out at Ada's server
@@ -33,7 +33,7 @@ But the internet has become a place where this takes a third computer in the mid
 for, or owned by a company that has its own plans with what passes through it. So the small things do not get made: the
 game for one evening, the chat for one family, the tool that shows on your phone what runs on your machine at home.
 
-Hobnob is for those. A device makes itself an identity, shows it to a friend, and that is all the administration there is.
+Hobnob is for those. A device makes itself a peer id, shows it to a friend, and that is all the administration there is.
 
 The ideas behind it:
 
@@ -66,17 +66,17 @@ dependencies { implementation("dev.hobnob:hobnob-core:0.1.0") }
 
 ### Being a guest
 
-The state has a `Connection` for each host that the app wants to be connected to. This is how an app can show it to
+The state has a `HobnobConnection` for each host that the app wants to be connected to. This is how an app can show it to
 a person, and what it can do next:
 
 ```java
-static String describe(Connection connection) {
+static String describe(HobnobConnection connection) {
     return switch (connection) {
-        case Connection.Connecting(Way trying) when trying == Way.FAST -> "Connecting...";
-        case Connection.Connecting _ -> "This network makes it difficult. Trying another way...";
-        case Connection.Connected(LocalDoor door, Way way) -> way == Way.FAST ? "Connected" : "Connected, but slow";
-        case Connection.Unreachable _ -> "There is nobody. Is the other app open?";
-        case Connection.Lost _ -> "The connection broke off.";
+        case HobnobConnection.Connecting(HobnobWay trying) when trying == HobnobWay.FAST -> "Connecting...";
+        case HobnobConnection.Connecting _ -> "This network makes it difficult. Trying another way...";
+        case HobnobConnection.Connected(HobnobDoor door, HobnobWay way) -> way == HobnobWay.FAST ? "Connected" : "Connected, but slow";
+        case HobnobConnection.Unreachable _ -> "There is nobody. Is the other app open?";
+        case HobnobConnection.Lost _ -> "The connection broke off.";
     };
 }
 ```
@@ -85,10 +85,10 @@ static String describe(Connection connection) {
 ben.watch(() -> ben.state().connectionTo(host).ifPresent(connection -> show(describe(connection))));
 ```
 
-Once it is connected, there is a `LocalDoor`, and the app opens as many sockets to it as it likes:
+Once it is connected, there is a `HobnobDoor`, and the app opens as many sockets to it as it likes:
 
 ```java
-static Socket enter(LocalDoor.Bytes door) throws IOException {
+static Socket enter(HobnobDoor.Bytes door) throws IOException {
     var socket = new Socket(door.address().getAddress(), door.address().getPort());
     socket.getOutputStream().write(door.greeting()); // Other programs on this device do not know it.
     return socket;                                   // From here on, this is a socket to the host's app.
@@ -97,17 +97,17 @@ static Socket enter(LocalDoor.Bytes door) throws IOException {
 
 ### Speaking HTTP
 
-If the host has a web server, choose `Protocol.http("my-recipes/1")` on both sides. The door is then a web address for the HTTP client
+If the host has a web server, choose `HobnobProtocol.http("my-recipes/1")` on both sides. The door is then a web address for the HTTP client
 that you use anyway. WebSocket works too.
 
 ```java
-static HttpRequest soup(LocalDoor.Http door) { return HttpRequest.newBuilder(door.base().resolve("soup")).build(); }
+static HttpRequest soup(HobnobDoor.Http door) { return HttpRequest.newBuilder(door.base().resolve("soup")).build(); }
 ```
 
 ### Staying the same peer
 
-`Identity.random()` makes a new peer each time. To be found under the same QR code tomorrow, keep the 32 bytes of
-`identity.secret()` where you would keep a password, and use `Identity.ofSecret(bytes)`.
+`HobnobPeerSecret.random()` makes a new peer each time. To be found under the same QR code tomorrow, keep the 32 bytes of
+`secret.bytes()` where you would keep a password, and use `HobnobPeerSecret.of(bytes)`.
 
 ### Getting through difficult networks
 
@@ -115,7 +115,7 @@ The slow way needs a program that you ship with your app. [How Hobnob works](doc
 it. Tell Hobnob where it is, and forget about it:
 
 ```java
-Settings.of(identity, protocol).withSlowWayProgram(Path.of("/opt/my-chess/slow-way/tor"))
+HobnobSettings.of(secret, protocol).withSlowWayProgram(Path.of("/opt/my-chess/slow-way/tor"))
 ```
 
 ### Trying it out without the internet
@@ -124,9 +124,9 @@ Both peers can live in a small world on one device, also with obstacles in it. T
 work, and yours can, too:
 
 ```java
-var world = Network.onThisDevice(directory);
+var world = HobnobNetwork.onThisDevice(directory);
 var ada = HobnobCore.open(settingsOfAda.withNetwork(world));
-var benInAHotel = HobnobCore.open(settingsOfBen.withNetwork(world.with(Network.Obstacle.FAST_WAY_BLOCKED)));
+var benInAHotel = HobnobCore.open(settingsOfBen.withNetwork(world.with(HobnobNetwork.Obstacle.FAST_WAY_BLOCKED)));
 ```
 
 ## How it works

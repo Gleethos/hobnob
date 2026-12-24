@@ -1,18 +1,18 @@
 package hobnob
 
-import dev.hobnob.api.Command
-import dev.hobnob.api.Connection
+import dev.hobnob.api.HobnobCommand
+import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
-import dev.hobnob.api.Hosting
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.LocalDoor
-import dev.hobnob.api.Network
-import dev.hobnob.api.PeerId
-import dev.hobnob.api.Protocol
-import dev.hobnob.api.Readiness
-import dev.hobnob.api.Settings
-import dev.hobnob.api.Way
+import dev.hobnob.api.HobnobHosting
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobDoor
+import dev.hobnob.api.HobnobNetwork
+import dev.hobnob.api.HobnobPeerId
+import dev.hobnob.api.HobnobProtocol
+import dev.hobnob.api.HobnobReadiness
+import dev.hobnob.api.HobnobSettings
+import dev.hobnob.api.HobnobWay
 import dev.hobnob.core.HobnobCore
 import spock.lang.Narrative
 import spock.lang.Subject
@@ -36,7 +36,7 @@ An app gets its Hobnob from `HobnobCore.open`. The first scenario shows every st
 out what is the same each time.
 
 In these scenarios both peers are on one device, in a small world of their own without the internet:
-`Network.onThisDevice`. The connections between them are as real, and as encrypted, as over the internet.
+`HobnobNetwork.onThisDevice`. The connections between them are as real, and as encrypted, as over the internet.
 ''')
 @Subject(Hobnob)
 class Connecting_Two_Devices_Spec extends HobnobSpecification {
@@ -45,10 +45,10 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
         reportInfo """
             Let's say Ada has a chess program that waits for an opponent on a local port, `127.0.0.1` and some number.
             Only programs on her own device can open a socket to it. Her app tells Hobnob to host, with
-            this address as the listener, and shows her `PeerId` as a QR code.
+            this address as the listener, and shows her `HobnobPeerId` as a QR code.
 
             Ben's app reads the QR code and tells its own Hobnob to connect. When that worked, its state has a
-            `LocalDoor`: a local address on *Ben's* device. A socket that Ben's app opens to the door comes out at
+            `HobnobDoor`: a local address on *Ben's* device. A socket that Ben's app opens to the door comes out at
             Ada's chess program, as if Ben sat at her device.
 
             So neither app has to know how the two devices found each other. Both speak through
@@ -56,27 +56,27 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
         """
         given: 'a program on the device of Ada, which answers in uppercase whatever is said to it'
             var chessProgram = closedLater(TcpServer.shouting())
-        and: 'the settings of the two apps: the same protocol, and an identity for each'
-            var protocol = Protocol.bytes('chess/1')
-            var settingsOfAda = Settings.of(Identity.random(), protocol).withNetwork(Network.onThisDevice(noticeBoard))
-            var settingsOfBen = Settings.of(Identity.random(), protocol).withNetwork(Network.onThisDevice(noticeBoard))
+        and: 'the settings of the two apps: the same protocol, and a secret for each'
+            var protocol = HobnobProtocol.bytes('chess/1')
+            var settingsOfAda = HobnobSettings.of(HobnobPeerSecret.random(), protocol).withNetwork(HobnobNetwork.onThisDevice(noticeBoard))
+            var settingsOfBen = HobnobSettings.of(HobnobPeerSecret.random(), protocol).withNetwork(HobnobNetwork.onThisDevice(noticeBoard))
 
         when: 'the app of Ada opens its Hobnob, and tells it to host and to bring guests to that program'
             var ada = closedLater(HobnobCore.open(settingsOfAda))
-            ada.tell(new Command.StartHosting(Listeners.at(chessProgram.address)))
+            ada.tell(new HobnobCommand.StartHosting(HobnobListeners.at(chessProgram.address)))
         then: 'soon the state says that others can get in'
-            soon.eventually { assert (ada.state().hosting() as Hosting.On).fastWay() instanceof Readiness.Ready }
+            soon.eventually { assert (ada.state().hosting() as HobnobHosting.On).fastWay() instanceof HobnobReadiness.Ready }
 
         when: 'Ada shows her peer id as a QR code, and the app of Ben connects to what it reads there'
             String qrCode = ada.state().self().text()
             var ben = closedLater(HobnobCore.open(settingsOfBen))
-            ben.tell(new Command.Connect(new PeerId(qrCode)))
+            ben.tell(new HobnobCommand.Connect(new HobnobPeerId(qrCode)))
         then: 'soon the state of Ben says that they are connected'
-            soon.eventually { assert ben.state().connectionTo(new PeerId(qrCode)).get() instanceof Connection.Connected }
+            soon.eventually { assert ben.state().connectionTo(new HobnobPeerId(qrCode)).get() instanceof HobnobConnection.Connected }
 
         when: 'the app of Ben opens a socket to the door, sends the greeting of the door and then a move'
-            var connection = ben.state().connectionTo(new PeerId(qrCode)).get() as Connection.Connected
-            var door = connection.door() as LocalDoor.Bytes
+            var connection = ben.state().connectionTo(new HobnobPeerId(qrCode)).get() as HobnobConnection.Connected
+            var door = connection.door() as HobnobDoor.Bytes
             var socket = closedLater(new Socket(door.address().address, door.address().port))
             socket.outputStream.write(door.greeting())
             socket.outputStream.write('pawn to e4'.bytes)
@@ -86,26 +86,26 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
             new String(socket.inputStream.readAllBytes()) == 'PAWN TO E4'
 
         and: 'the connection is on the fast way, so nobody has to wait long for the next move'
-            connection.way() == Way.FAST
+            connection.way() == HobnobWay.FAST
     }
 
     def 'A guest sends ordinary HTTP requests to a web server on the host\'s device'() {
         reportInfo """
             Many apps speak HTTP already, and there is a client for it everywhere. For them, both sides choose a
-            protocol made with `Protocol.http`. The door is then a web address, a `LocalDoor.Http`. Its
+            protocol made with `HobnobProtocol.http`. The door is then a web address, a `HobnobDoor.Http`. Its
             `base()` takes the place of the host's address: what is `/soup` at the host is `soup` below the base.
 
             This is how a chat app on a phone can reach a server on a computer at home, for example.
         """
         given: 'Ada has a web server with a recipe on her device, and hosts it'
             var recipes = closedLater(new WebServer('/soup': 'Boil the water first.'))
-            var ada = open(Identity.random(), RECIPES)
-            startHosting(ada, Listeners.at(recipes.address))
+            var ada = open(HobnobPeerSecret.random(), RECIPES)
+            startHosting(ada, HobnobListeners.at(recipes.address))
 
         when: 'Ben connects, and his app gets the page `soup` below the base of the door'
-            var ben = open(Identity.random(), RECIPES)
-            var connection = connect(ben, ada.state().self()) as Connection.Connected
-            var base = (connection.door() as LocalDoor.Http).base()
+            var ben = open(HobnobPeerSecret.random(), RECIPES)
+            var connection = connect(ben, ada.state().self()) as HobnobConnection.Connected
+            var base = (connection.door() as HobnobDoor.Http).base()
             var page = base.resolve('soup').toURL().text
 
         then: 'it is the page of the web server of Ada, which was asked for `/soup`'
@@ -130,14 +130,14 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
             and it is a guest of each friend it writes to. One Hobnob is enough for that.
         """
         given: 'the apps of Ada and Ben both have a program that answers in uppercase, and both host it'
-            var ada = open(Identity.random(), CHESS)
-            var ben = open(Identity.random(), CHESS)
-            startHosting(ada, Listeners.at(closedLater(TcpServer.shouting()).address))
-            startHosting(ben, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var ada = open(HobnobPeerSecret.random(), CHESS)
+            var ben = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(ada, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
+            startHosting(ben, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
 
         when: 'each of the two connects to the other, and says hello through the door'
-            var fromAda = enter((connect(ada, ben.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
-            var fromBen = enter((connect(ben, ada.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
+            var fromAda = enter((connect(ada, ben.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
+            var fromBen = enter((connect(ben, ada.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
             sayAndFinish(fromAda, 'hello ben')
             sayAndFinish(fromBen, 'hello ada')
 
@@ -152,11 +152,11 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
             that in any special way.
         """
         given: 'a peer that hosts a program which answers in uppercase'
-            var peer = open(Identity.random(), CHESS)
-            startHosting(peer, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var peer = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(peer, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
 
         when: 'it connects to its own peer id, and says something through the door'
-            var socket = enter((connect(peer, peer.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
+            var socket = enter((connect(peer, peer.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
             sayAndFinish(socket, 'note to self')
 
         then: 'it gets the answer'
@@ -170,14 +170,14 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
             programs on its own device.
         """
         given: 'a host with a program that answers in uppercase'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
 
         when: 'five guests connect, and each says its name'
             var names = ['ada', 'ben', 'cleo', 'dan', 'eva']
             var sockets = names.collect { name ->
-                var guest = open(Identity.random(), CHESS)
-                var socket = enter((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
+                var guest = open(HobnobPeerSecret.random(), CHESS)
+                var socket = enter((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
                 sayAndFinish(socket, name)
                 return socket
             }
@@ -195,12 +195,12 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
         """
         given: 'a program on the device of the host that greets everybody, and then says nothing more'
             var greeter = closedLater(new TcpServer({ Socket socket -> socket.outputStream.write('White begins.'.bytes) }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(greeter.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(greeter.address))
 
         when: 'a guest opens a socket through the door, and only listens'
-            var guest = open(Identity.random(), CHESS)
-            var socket = enter((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var socket = enter((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
 
         then: 'it reads what the host said'
             readAll(socket) == 'White begins.'
@@ -215,11 +215,11 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
             var parrot = closedLater(new TcpServer({ Socket socket ->
                 socket.inputStream.newReader('UTF-8').eachLine { line -> say(socket, "$line, too\n") }
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(parrot.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(parrot.address))
         and: 'a guest with one socket through the door'
-            var guest = open(Identity.random(), CHESS)
-            var socket = enter((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var socket = enter((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
             var answers = socket.inputStream.newReader('UTF-8')
 
         when: 'the guest sends a line and waits for the answer, three times'
@@ -243,12 +243,12 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
                 sayAndFinish(socket, 'Your name?')
                 heard << readAll(socket)
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(server.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
 
         when: 'a guest reads until the server has finished, and only then says something'
-            var guest = open(Identity.random(), CHESS)
-            var socket = enter((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var socket = enter((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
             var question = readAll(socket)
             sayAndFinish(socket, 'Ben')
 
@@ -270,11 +270,11 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
                 var wish = socket.inputStream.newReader('UTF-8').readLine()
                 socket.outputStream.write(wish == 'film' ? film : wish.bytes)
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(server.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
         and: 'a guest that wants the film on 15 sockets, and reads the first bytes on each and then no more'
-            var guest = open(Identity.random(), CHESS)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
             var paused = (1..15).collect { enter(door) }
             paused.each { say(it, 'film\n') }
             var beginnings = paused.collect { it.inputStream.readNBytes(1000) }
@@ -303,11 +303,11 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
         """
         given: 'a program on the device of the host that sends back every byte as it comes'
             var echo = closedLater(new TcpServer({ Socket socket -> socket.inputStream.transferTo(socket.outputStream) }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(echo.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(echo.address))
         and: 'a guest that is connected, and 8 megabytes of random bytes'
-            var guest = open(Identity.random(), CHESS)
-            var socket = enter((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes)
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var socket = enter((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
             byte[] file = new byte[8 * 1024 * 1024]
             new Random(42).nextBytes(file)
 
@@ -325,16 +325,16 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
     def 'Telling a peer twice to connect to the same host makes one connection'() {
         reportInfo """
             Several parts of an app may need the same host at the same time, and none of them knows about the others. Each just
-            says so. While there is a connection, or one is being made, `Command.Connect` changes nothing.
+            says so. While there is a connection, or one is being made, `HobnobCommand.Connect` changes nothing.
         """
         given: 'a host, and a guest that is connected to it'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
-            var guest = open(Identity.random(), CHESS)
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
             var before = connect(guest, host.state().self())
 
         when: 'the app tells the guest to connect again'
-            guest.tell(new Command.Connect(host.state().self()))
+            guest.tell(new HobnobCommand.Connect(host.state().self()))
 
         then: 'the connection is still the same one, with the same door'
             guest.state().connectionTo(host.state().self()).get() == before

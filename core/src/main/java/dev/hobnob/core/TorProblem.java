@@ -1,27 +1,27 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.Trouble;
+import dev.hobnob.api.HobnobTrouble;
 
 import java.io.IOException;
 
 /// The Tor program did not do what it should.
 final class TorProblem extends IOException {
 
-    private final transient Trouble trouble;
+    private final transient HobnobTrouble trouble;
 
-    TorProblem(Trouble.Kind kind, String details) {
+    TorProblem(HobnobTrouble.Kind kind, String details) {
         super(details);
-        this.trouble = new Trouble(kind, details);
+        this.trouble = new HobnobTrouble(kind, details);
     }
 
-    static TorProblem failed(String details) { return new TorProblem(Trouble.Kind.FAILED, details); }
+    static TorProblem failed(String details) { return new TorProblem(HobnobTrouble.Kind.FAILED, details); }
 
-    static TorProblem timedOut(String details) { return new TorProblem(Trouble.Kind.TIMED_OUT, details); }
+    static TorProblem timedOut(String details) { return new TorProblem(HobnobTrouble.Kind.TIMED_OUT, details); }
 
     static String reason(Exception failed) {
         String message = failed.getMessage();
         return message == null || message.isBlank() ? failed.getClass().getSimpleName() : message;
     }
 
-    Trouble trouble() { return trouble; }
+    HobnobTrouble trouble() { return trouble; }
 }

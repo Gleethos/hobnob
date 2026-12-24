@@ -1,7 +1,7 @@
 package dev.hobnob.api;
 
 /// How the bytes get from one device to the other. An app can tell the person what to expect of a connection.
-public enum Way {
+public enum HobnobWay {
 
     /// Made for anything, also for a game or a call: as direct as the networks in between allow.
     FAST,

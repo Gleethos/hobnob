@@ -1,12 +1,12 @@
 package hobnob
 
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Network
-import dev.hobnob.api.Network.Obstacle
-import dev.hobnob.api.Patience
-import dev.hobnob.api.PeerId
-import dev.hobnob.api.Protocol
-import dev.hobnob.api.Settings
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobNetwork
+import dev.hobnob.api.HobnobNetwork.Obstacle
+import dev.hobnob.api.HobnobPatience
+import dev.hobnob.api.HobnobPeerId
+import dev.hobnob.api.HobnobProtocol
+import dev.hobnob.api.HobnobSettings
 
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,7 +32,7 @@ class StandInProgram implements AutoCloseable {
     /** What happens to each socket that Hobnob opens to get to a host. */
     volatile Closure<?> serveGuest = { Socket guest -> leadToHost(guest) }
 
-    private final PeerId host
+    private final HobnobPeerId host
     private final TcpServer commands = new TcpServer({ Socket socket -> takeCommands(socket) })
     private final TcpServer entry = new TcpServer({ Socket socket -> serveGuest(socket) })
 
@@ -43,16 +43,16 @@ class StandInProgram implements AutoCloseable {
      * @param host the one peer that can be found, once it hosts with this program
      * @param then what the script does once it takes commands
      */
-    StandInProgram(Path directory, PeerId host, String then = '') {
+    StandInProgram(Path directory, HobnobPeerId host, String then = '') {
         this.host = host
         this.path = script(directory, takesCommandsAt(commands.address.port) + '\n' + then)
     }
 
     /** The settings of a peer on the internet that gets nowhere on the fast way, and has this program for the slow one. */
-    Settings settingsFor(Identity identity, Protocol protocol) {
-        Settings.of(identity, protocol)
-                .withNetwork(Network.internet().with(Obstacle.FAST_WAY_BLOCKED))
-                .withPatience(new Patience(Duration.ofMillis(200), Duration.ofSeconds(20)))
+    HobnobSettings settingsFor(HobnobPeerSecret secret, HobnobProtocol protocol) {
+        HobnobSettings.of(secret, protocol)
+                .withNetwork(HobnobNetwork.internet().with(Obstacle.FAST_WAY_BLOCKED))
+                .withPatience(new HobnobPatience(Duration.ofMillis(200), Duration.ofSeconds(20)))
                 .withSlowWayProgram(path)
     }
 
@@ -133,7 +133,7 @@ read -r end
     }
 
     /** The name under which the network behind the real program finds `peer`. */
-    private static String addressOf(PeerId peer) {
+    private static String addressOf(HobnobPeerId peer) {
         byte[] version = [3]
         var digest = MessageDigest.getInstance('SHA3-256')
         digest.update('.onion checksum'.bytes)

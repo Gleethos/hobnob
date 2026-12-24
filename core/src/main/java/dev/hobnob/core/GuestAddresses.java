@@ -1,6 +1,6 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.PeerId;
+import dev.hobnob.api.HobnobPeerId;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 interface GuestAddresses {
 
     /// The address for the guest that calls itself `guest`.
-    InetAddress of(PeerId guest);
+    InetAddress of(HobnobPeerId guest);
 
     /// Checks that this device has these addresses, as some systems have `127.0.0.1` alone.
     default void requireUsable() throws IOException {}
@@ -31,10 +31,10 @@ interface GuestAddresses {
         private static final int LAST_NUMBER = 0xffff;
 
         // In the order in which the guests came last.
-        private final LinkedHashMap<PeerId, Integer> numbers = new LinkedHashMap<>(16, 0.75f, true);
+        private final LinkedHashMap<HobnobPeerId, Integer> numbers = new LinkedHashMap<>(16, 0.75f, true);
         private int last = 0;
 
-        @Override public synchronized InetAddress of(PeerId guest) {
+        @Override public synchronized InetAddress of(HobnobPeerId guest) {
             Integer known = numbers.get(guest);
             int number = known != null ? known : nextFreeNumber();
             if (known == null) {

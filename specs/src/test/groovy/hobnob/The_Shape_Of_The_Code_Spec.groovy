@@ -58,11 +58,24 @@ class The_Shape_Of_The_Code_Spec extends Specification {
             names.findAll { it =~ /(?i)iroh|onion|quic|socks|relay|(^|[a-z.])Tor($|[A-Z])|\btor\b/ } == []
     }
 
+    def 'Every type of the API says in its name that it belongs to Hobnob'() {
+        reportInfo """
+            Words such as "command", "connection" and "settings" are in many programs, often several times. A reader who comes across a `HobnobCommand`
+            in an app knows what it is without a look at the imports, and it never collides with a `Command` of the app's own. A type inside another
+            one, such as `HobnobCommand.Connect`, has the name of the outer one in front of it already.
+        """
+        when: 'the types of the API that are not inside another one, and whose names do not begin with "Hobnob", are collected'
+            var others = api.findAll { it.topLevelClass && it.simpleName != 'package-info' && !it.simpleName.startsWith('Hobnob') }
+
+        then: 'there are none'
+            others*.simpleName == []
+    }
+
     def 'The API has one place that changes, the interface `Hobnob`, and values for everything else'() {
         reportInfo """
             A value can be kept, compared, sent to another thread and turned into something else, and never surprises anybody.
             So all that an app gives to Hobnob and gets from it is a value: a record, an enum, or an interface that only
-            has those. `Identity` is a class, as it hides its secret, but behaves the same.
+            has those. `HobnobPeerSecret` is a class, as it hides its secret, but behaves the same.
         """
         when: 'the types of the API that are neither a record nor an enum are collected'
             var others = api.findAll { !it.record && !it.enum && it.modifiers.contains(JavaModifier.PUBLIC) && it.simpleName != 'package-info' }
@@ -70,8 +83,8 @@ class The_Shape_Of_The_Code_Spec extends Specification {
         and: 'those of them that are not sealed, which would mean that there can only be values behind them'
             var open = others.findAll { !Class.forName(it.name).sealed }*.simpleName.toSet()
 
-        then: 'they are `Hobnob` with what its `watch` gives, and `Identity`'
-            open == ['Hobnob', 'Subscription', 'Identity'] as Set
+        then: 'they are `Hobnob` with what its `watch` gives, and `HobnobPeerSecret`'
+            open == ['Hobnob', 'Subscription', 'HobnobPeerSecret'] as Set
     }
 
     def 'No record of the API holds a collection or an array that can be changed'() {

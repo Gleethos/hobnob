@@ -1,17 +1,17 @@
 package hobnob
 
-import dev.hobnob.api.Command
-import dev.hobnob.api.Connection
+import dev.hobnob.api.HobnobCommand
+import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
-import dev.hobnob.api.Hosting
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.LocalDoor
-import dev.hobnob.api.Network
-import dev.hobnob.api.Network.Obstacle
-import dev.hobnob.api.Readiness
-import dev.hobnob.api.Trouble
-import dev.hobnob.api.Way
+import dev.hobnob.api.HobnobHosting
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobDoor
+import dev.hobnob.api.HobnobNetwork
+import dev.hobnob.api.HobnobNetwork.Obstacle
+import dev.hobnob.api.HobnobReadiness
+import dev.hobnob.api.HobnobTrouble
+import dev.hobnob.api.HobnobWay
 import spock.lang.Narrative
 import spock.lang.Rollup
 import spock.lang.Subject
@@ -27,10 +27,10 @@ A host lets others connect to something on its device: a server that listens on 
 that server itself, as it would for programs on the same device, and tells Hobnob where it is.
 Hobnob then brings each guest there.
 
-Hosting goes on for a long time, often for as long as the app runs. The network may come and go meanwhile. So
+HobnobHosting goes on for a long time, often for as long as the app runs. The network may come and go meanwhile. So
 Hobnob keeps at it by itself, and the state says how each of the two ways into the host is.
 ''')
-@Subject([Hobnob, Hosting, Listeners])
+@Subject([Hobnob, HobnobHosting, HobnobListeners])
 class Hosting_Guests_Spec extends HobnobSpecification {
 
     def 'A peer does not host before it is told to, and stops when it is told to'() {
@@ -39,30 +39,30 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             window with the QR code is open. When it stops hosting, the guests that are connected have to leave as well.
         """
         given: 'a peer that was just opened, and a server on its device'
-            var host = open(Identity.random(), CHESS)
-            var listeners = Listeners.at(closedLater(TcpServer.shouting()).address)
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            var listeners = HobnobListeners.at(closedLater(TcpServer.shouting()).address)
 
         expect: 'that it does not host'
-            host.state().hosting() == new Hosting.Off()
+            host.state().hosting() == new HobnobHosting.Off()
 
         when: 'its app tells it to host'
-            host.tell(new Command.StartHosting(listeners))
+            host.tell(new HobnobCommand.StartHosting(listeners))
 
         then: 'the state says so at once, although the ways in are still being prepared or were just made'
-            (host.state().hosting() as Hosting.On).listeners() == listeners
+            (host.state().hosting() as HobnobHosting.On).listeners() == listeners
 
         and: 'a moment later both ways in are ready, and a guest can connect'
-            soon.eventually { assert host.state().hosting() == new Hosting.On(listeners, new Readiness.Ready(), new Readiness.Ready()) }
-            var guest = open(Identity.random(), CHESS)
-            connect(guest, host.state().self()) instanceof Connection.Connected
+            soon.eventually { assert host.state().hosting() == new HobnobHosting.On(listeners, new HobnobReadiness.Ready(), new HobnobReadiness.Ready()) }
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            connect(guest, host.state().self()) instanceof HobnobConnection.Connected
 
         when: 'its app tells it to stop'
-            host.tell(new Command.StopHosting())
+            host.tell(new HobnobCommand.StopHosting())
 
         then: 'it does not host any more, and soon the guest loses its connection, and does not get in again'
-            host.state().hosting() == new Hosting.Off()
-            soon.eventually { assert guest.state().connectionTo(host.state().self()).get() == new Connection.Lost() }
-            soon.eventually { assert connect(guest, host.state().self()) instanceof Connection.Unreachable }
+            host.state().hosting() == new HobnobHosting.Off()
+            soon.eventually { assert guest.state().connectionTo(host.state().self()).get() == new HobnobConnection.Lost() }
+            soon.eventually { assert connect(guest, host.state().self()) instanceof HobnobConnection.Unreachable }
     }
 
     def 'The host\'s server recognizes a guest of the fast way by its local address'() {
@@ -76,11 +76,11 @@ class Hosting_Guests_Spec extends HobnobSpecification {
         """
         given: 'a host with a server that notes where its sockets come from'
             var server = closedLater(TcpServer.shouting())
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(server.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
         and: 'two guests, Ben and Cleo'
-            var ben = open(Identity.random(), CHESS)
-            var cleo = open(Identity.random(), CHESS)
+            var ben = open(HobnobPeerSecret.random(), CHESS)
+            var cleo = open(HobnobPeerSecret.random(), CHESS)
 
         when: 'Ben opens two sockets, and then Cleo one'
             2.times { talkOnce(ben, host) }
@@ -90,7 +90,7 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             server.callers == ['127.1.0.1', '127.1.0.1', '127.1.0.2']
 
         when: 'Ben disconnects, connects again and opens another socket'
-            ben.tell(new Command.Disconnect(host.state().self()))
+            ben.tell(new HobnobCommand.Disconnect(host.state().self()))
             talkOnce(ben, host)
 
         then: 'it comes from the address that Ben had before'
@@ -118,12 +118,12 @@ class Hosting_Guests_Spec extends HobnobSpecification {
                     say(socket, 'Wrong password.')
                 }
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(server.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
         and: 'two guests, and how each of them tries a password'
-            var mallory = (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
-            var cleo = (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
-            var tryPassword = { LocalDoor.Bytes door, String password ->
+            var mallory = (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
+            var cleo = (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
+            var tryPassword = { HobnobDoor.Bytes door, String password ->
                 var socket = enter(door)
                 say(socket, password + '\n')
                 return readAll(socket)
@@ -145,18 +145,18 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             them guesses passwords, a server can only hold back all of them together. It should not hold back the guests of
             the fast way with them, nor programs on the host's own device, which come from `127.0.0.1` too.
 
-            So `Listeners` has two addresses. An app that cares opens two server sockets, and knows from the socket
+            So `HobnobListeners` has two addresses. An app that cares opens two server sockets, and knows from the socket
             on which way somebody came.
         """
         given: 'a host with two servers: one for guests it can recognize, and one for anonymous guests'
             var forRecognizable = closedLater(TcpServer.shouting())
             var forAnonymous = closedLater(TcpServer.shouting())
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, new Listeners(forRecognizable.address, forAnonymous.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, new HobnobListeners(forRecognizable.address, forAnonymous.address))
 
         when: 'a guest comes on the fast way, and two others, whose networks block it, on the slow way'
-            talkOnce(open(Identity.random(), CHESS), host)
-            2.times { talkOnce(open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), SOON_ON_THE_SLOW_WAY), host) }
+            talkOnce(open(HobnobPeerSecret.random(), CHESS), host)
+            2.times { talkOnce(open(HobnobPeerSecret.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), SOON_ON_THE_SLOW_WAY), host) }
 
         then: 'the first was brought to one server, and the others to the other one, where they look the same'
             forRecognizable.callers == ['127.1.0.1']
@@ -171,17 +171,17 @@ class Hosting_Guests_Spec extends HobnobSpecification {
         """
         given: 'a host with a server, and a guest that talked to it'
             var before = closedLater(TcpServer.shouting())
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(before.address))
-            var guest = open(Identity.random(), CHESS)
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(before.address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
             talkOnce(guest, host)
 
         when: 'the app of the host tells it to use another server'
             var after = closedLater(TcpServer.shouting())
-            startHosting(host, Listeners.at(after.address))
+            startHosting(host, HobnobListeners.at(after.address))
 
         then: 'the guest loses its connection'
-            soon.eventually { assert guest.state().connectionTo(host.state().self()).get() == new Connection.Lost() }
+            soon.eventually { assert guest.state().connectionTo(host.state().self()).get() == new HobnobConnection.Lost() }
 
         when: 'it connects again and talks'
             talkOnce(guest, host)
@@ -193,64 +193,64 @@ class Hosting_Guests_Spec extends HobnobSpecification {
 
     def 'Telling a host to host with the same listeners again disturbs nobody'() {
         given: 'a host with a guest'
-            var listeners = Listeners.at(closedLater(TcpServer.shouting()).address)
-            var host = open(Identity.random(), CHESS)
+            var listeners = HobnobListeners.at(closedLater(TcpServer.shouting()).address)
+            var host = open(HobnobPeerSecret.random(), CHESS)
             startHosting(host, listeners)
-            var guest = open(Identity.random(), CHESS)
+            var guest = open(HobnobPeerSecret.random(), CHESS)
             var connection = connect(guest, host.state().self())
 
         when: 'its app tells it to host with the same listeners'
-            host.tell(new Command.StartHosting(listeners))
+            host.tell(new HobnobCommand.StartHosting(listeners))
 
         then: 'both ways in are still ready, and the guest is still connected'
-            host.state().hosting() == new Hosting.On(listeners, new Readiness.Ready(), new Readiness.Ready())
+            host.state().hosting() == new HobnobHosting.On(listeners, new HobnobReadiness.Ready(), new HobnobReadiness.Ready())
             guest.state().connectionTo(host.state().self()).get() == connection
     }
 
     def 'An app that switches hosting on and off many times in a row ends up as the last command says'() {
         given: 'a peer, and a server on its device'
-            var peer = open(Identity.random(), CHESS)
-            var listeners = Listeners.at(closedLater(TcpServer.shouting()).address)
+            var peer = open(HobnobPeerSecret.random(), CHESS)
+            var listeners = HobnobListeners.at(closedLater(TcpServer.shouting()).address)
 
         when: 'its app tells it 50 times to host and to stop, and then to host'
             50.times {
-                peer.tell(new Command.StartHosting(listeners))
-                peer.tell(new Command.StopHosting())
+                peer.tell(new HobnobCommand.StartHosting(listeners))
+                peer.tell(new HobnobCommand.StopHosting())
             }
             startHosting(peer, listeners)
 
         then: 'a guest gets in'
-            var guest = open(Identity.random(), CHESS)
+            var guest = open(HobnobPeerSecret.random(), CHESS)
             talkOnce(guest, peer)
 
         when: 'its app tells it once more to stop'
-            peer.tell(new Command.StopHosting())
+            peer.tell(new HobnobCommand.StopHosting())
 
         then: 'it does not host, and soon the guest is gone, and nobody finds the peer any more'
-            peer.state().hosting() == new Hosting.Off()
-            soon.eventually { assert guest.state().connectionTo(peer.state().self()).get() == new Connection.Lost() }
+            peer.state().hosting() == new HobnobHosting.Off()
+            soon.eventually { assert guest.state().connectionTo(peer.state().self()).get() == new HobnobConnection.Lost() }
             soon.eventually { assert noticeBoard.toFile().list().length == 0 }
-            peer.state().hosting() == new Hosting.Off()
+            peer.state().hosting() == new HobnobHosting.Off()
     }
 
-    def 'When one of two hosts with the same identity ends, guests still find the other one'() {
+    def 'When one of two hosts with the same peer id ends, guests still find the other one'() {
         reportInfo """
-            Two devices should not host with the same identity at the same time, as nobody knows at which of them a guest ends up. But it happens: somebody starts an app a second
+            Two devices should not host with the same peer id at the same time, as nobody knows at which of them a guest ends up. But it happens: somebody starts an app a second
             time, and then closes the first. The one that is left goes on, and is found.
         """
-        given: 'an app that hosts, and the same app once more with the same identity'
-            var ada = Identity.random()
+        given: 'an app that hosts, and the same app once more with the same secret'
+            var ada = HobnobPeerSecret.random()
             var server = closedLater(TcpServer.shouting())
             var first = open(ada, CHESS)
-            startHosting(first, Listeners.at(closedLater(TcpServer.shouting()).address))
+            startHosting(first, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
             var second = open(ada, CHESS)
-            startHosting(second, Listeners.at(server.address))
+            startHosting(second, HobnobListeners.at(server.address))
 
         when: 'the first one is closed'
             first.close()
 
         then: 'a guest gets to the second one'
-            talkOnce(open(Identity.random(), CHESS), second)
+            talkOnce(open(HobnobPeerSecret.random(), CHESS), second)
             server.callers.size() == 1
     }
 
@@ -264,13 +264,13 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             var server = closedLater(TcpServer.shouting())
             var address = server.address
             server.close()
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(address))
 
         when: 'a guest connects and opens a socket'
-            var guest = open(Identity.random(), CHESS)
-            var connection = connect(guest, host.state().self()) as Connection.Connected
-            var socket = enter(connection.door() as LocalDoor.Bytes)
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var connection = connect(guest, host.state().self()) as HobnobConnection.Connected
+            var socket = enter(connection.door() as HobnobDoor.Bytes)
 
         then: 'the socket ends without a byte, and the guest is still connected'
             readUntilItEnds(socket) == ''
@@ -287,17 +287,17 @@ class Hosting_Guests_Spec extends HobnobSpecification {
                 socket.outputStream.write('!'.bytes)
                 socket.inputStream.readAllBytes()
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(server.address))
-            var connections = (1..16).collect { connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected }
-            assert connections.every { it.way() == Way.FAST && enter(it.door() as LocalDoor.Bytes).inputStream.read() == ('!' as char) as int }
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
+            var connections = (1..16).collect { connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected }
+            assert connections.every { it.way() == HobnobWay.FAST && enter(it.door() as HobnobDoor.Bytes).inputStream.read() == ('!' as char) as int }
 
         when: 'one more connects'
-            var oneMore = connect(open(Identity.random(), CHESS, thisDevice, SOON_ON_THE_SLOW_WAY), host.state().self()) as Connection.Connected
+            var oneMore = connect(open(HobnobPeerSecret.random(), CHESS, thisDevice, SOON_ON_THE_SLOW_WAY), host.state().self()) as HobnobConnection.Connected
 
         then: 'it is connected on the slow way, and gets its answer as well'
-            oneMore.way() == Way.SLOW
-            enter(oneMore.door() as LocalDoor.Bytes).inputStream.read() == ('!' as char) as int
+            oneMore.way() == HobnobWay.SLOW
+            enter(oneMore.door() as HobnobDoor.Bytes).inputStream.read() == ('!' as char) as int
     }
 
     def 'Each guest can have 16 sockets open, however many the others have'() {
@@ -306,12 +306,12 @@ class Hosting_Guests_Spec extends HobnobSpecification {
                 socket.outputStream.write('!'.bytes)
                 socket.inputStream.readAllBytes()
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(greeter.address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(greeter.address))
 
         when: 'each of four guests opens 16 sockets, and none of them is closed'
             var doors = (1..4).collect {
-                (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+                (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
             }
             var sockets = doors.collectMany { door -> (1..16).collect { enter(door) } }
 
@@ -330,10 +330,10 @@ class Hosting_Guests_Spec extends HobnobSpecification {
                 socket.outputStream.write('!'.bytes)
                 socket.inputStream.readAllBytes()
             }))
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(greeter.address))
-            var guest = open(Identity.random(), CHESS)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(greeter.address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
             var sockets = (1..16).collect { enter(door) }
             assert sockets.every { it.inputStream.read() == ('!' as char) as int }
 
@@ -361,16 +361,16 @@ class Hosting_Guests_Spec extends HobnobSpecification {
         given: 'a file in the place of the notice board'
             var place = noticeBoard.resolve('board')
             Files.writeString(place, 'in the way')
-            var host = open(Identity.random(), CHESS, Network.onThisDevice(place))
+            var host = open(HobnobPeerSecret.random(), CHESS, HobnobNetwork.onThisDevice(place))
 
         when: 'a peer in this world is told to host'
-            host.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.shouting()).address)))
+            host.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.shouting()).address)))
 
         then: 'both ways in do not work, and say why'
             soon.eventually {
-                var hosting = host.state().hosting() as Hosting.On
-                assert !(hosting.fastWay() as Readiness.TryingAgain).why().details().blank
-                assert !(hosting.slowWay() as Readiness.TryingAgain).why().details().blank
+                var hosting = host.state().hosting() as HobnobHosting.On
+                assert !(hosting.fastWay() as HobnobReadiness.TryingAgain).why().details().blank
+                assert !(hosting.slowWay() as HobnobReadiness.TryingAgain).why().details().blank
             }
 
         when: 'the file is gone'
@@ -378,9 +378,9 @@ class Hosting_Guests_Spec extends HobnobSpecification {
 
         then: 'they are ready a few seconds later, without another command'
             soon.eventually {
-                var hosting = host.state().hosting() as Hosting.On
-                assert hosting.fastWay() == new Readiness.Ready()
-                assert hosting.slowWay() == new Readiness.Ready()
+                var hosting = host.state().hosting() as HobnobHosting.On
+                assert hosting.fastWay() == new HobnobReadiness.Ready()
+                assert hosting.slowWay() == new HobnobReadiness.Ready()
             }
     }
 
@@ -391,34 +391,34 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             some seconds, the state says `TryingAgain`.
         """
         given: 'a peer in a network that lets nothing through'
-            var host = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED).with(Obstacle.SLOW_WAY_BLOCKED))
+            var host = open(HobnobPeerSecret.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED).with(Obstacle.SLOW_WAY_BLOCKED))
         and: 'an app that writes down how each way in is'
-            var seen = new CopyOnWriteArrayList<Readiness>()
-            host.watch { if (host.state().hosting() instanceof Hosting.On on) seen.addAll([on.fastWay(), on.slowWay()]) }
+            var seen = new CopyOnWriteArrayList<HobnobReadiness>()
+            host.watch { if (host.state().hosting() instanceof HobnobHosting.On on) seen.addAll([on.fastWay(), on.slowWay()]) }
 
         when: 'the app tells it to host'
-            host.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.shouting()).address)))
+            host.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.shouting()).address)))
 
         then: 'the state says after a while that it did not work in time'
             soon.eventually {
-                var hosting = host.state().hosting() as Hosting.On
-                assert (hosting.fastWay() as Readiness.TryingAgain).why().kind() == Trouble.Kind.TIMED_OUT
-                assert (hosting.slowWay() as Readiness.TryingAgain).why().kind() == Trouble.Kind.TIMED_OUT
+                var hosting = host.state().hosting() as HobnobHosting.On
+                assert (hosting.fastWay() as HobnobReadiness.TryingAgain).why().kind() == HobnobTrouble.Kind.TIMED_OUT
+                assert (hosting.slowWay() as HobnobReadiness.TryingAgain).why().kind() == HobnobTrouble.Kind.TIMED_OUT
             }
 
         and: 'neither way was ever ready'
-            !seen.contains(new Readiness.Ready())
+            !seen.contains(new HobnobReadiness.Ready())
     }
 
     @Rollup
     def 'Hobnob brings guests only to a server on the same device'() {
         reportInfo """
-            Listeners have to be IPv4 loopback addresses, such as `127.0.0.1`, with a port. Otherwise a mistake in an app could send
+            HobnobListeners have to be IPv4 loopback addresses, such as `127.0.0.1`, with a port. Otherwise a mistake in an app could send
             the guests, whose connection was encrypted up to here, on through a network without encryption. IPv6 does not work, as
             the addresses that tell guests apart belong to IPv4.
         """
         when: 'an app makes listeners with the address #address'
-            Listeners.at(address)
+            HobnobListeners.at(address)
 
         then: 'it is refused'
             thrown(IllegalArgumentException)
@@ -443,8 +443,8 @@ class Hosting_Guests_Spec extends HobnobSpecification {
 
     /** Connects `guest` to `host` if it is not, and has it say something and hear the answer. */
     private void talkOnce(Hobnob guest, Hobnob host) {
-        var connection = connect(guest, host.state().self()) as Connection.Connected
-        var socket = enter(connection.door() as LocalDoor.Bytes)
+        var connection = connect(guest, host.state().self()) as HobnobConnection.Connected
+        var socket = enter(connection.door() as HobnobDoor.Bytes)
         sayAndFinish(socket, 'hello')
         assert readAll(socket) == 'HELLO'
     }

@@ -1,6 +1,6 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.Protocol;
+import dev.hobnob.api.HobnobProtocol;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -20,7 +20,7 @@ final class GreetingGate implements AutoCloseable {
     private final ListenerBridge bridge;
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
 
-    GreetingGate(InetSocketAddress listener, Protocol protocol, Background background) throws IOException {
+    GreetingGate(InetSocketAddress listener, HobnobProtocol protocol, Background background) throws IOException {
         this.bridge = new ListenerBridge(listener, protocol, background);
         this.entry = new ServerSocket(0, WAITING_SOCKETS, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}));
         background.start("greeting-gate", this::acceptGuests);

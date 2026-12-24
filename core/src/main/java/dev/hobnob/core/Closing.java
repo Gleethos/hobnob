@@ -1,6 +1,6 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.Protocol;
+import dev.hobnob.api.HobnobProtocol;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -13,8 +13,8 @@ final class Closing {
 
     /// Closes `socket` of the app before the other side has finished. HTTP says by itself where an answer ends. With
     /// other protocols the app could take what it got for everything, so it sees an error and not a normal end.
-    static void cutOff(Socket socket, Protocol protocol) {
-        if (protocol.traffic() == Protocol.Traffic.BYTES) {
+    static void cutOff(Socket socket, HobnobProtocol protocol) {
+        if (protocol.traffic() == HobnobProtocol.Traffic.BYTES) {
             try {
                 socket.setSoLinger(true, 0);
             } catch (IOException alreadyClosed) {

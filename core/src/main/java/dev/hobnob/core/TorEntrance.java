@@ -1,9 +1,9 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.Identity;
-import dev.hobnob.api.Protocol;
-import dev.hobnob.api.Readiness;
-import dev.hobnob.api.Trouble;
+import dev.hobnob.api.HobnobPeerSecret;
+import dev.hobnob.api.HobnobProtocol;
+import dev.hobnob.api.HobnobReadiness;
+import dev.hobnob.api.HobnobTrouble;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -24,17 +24,17 @@ final class TorEntrance implements Transport.Entrance {
     private static final Duration PAUSE_BETWEEN_CHECKS = Duration.ofSeconds(1);
     private static final Duration TIME_TO_CLOSE = Duration.ofSeconds(10);
 
-    private final Identity identity;
-    private final Protocol protocol;
+    private final HobnobPeerSecret secret;
+    private final HobnobProtocol protocol;
     private final TorProgram program;
     private final InetSocketAddress listener;
     private final Background background;
-    private final Consumer<Readiness> report;
+    private final Consumer<HobnobReadiness> report;
     private final Thread keeper;
 
-    TorEntrance(Identity identity, Protocol protocol, TorProgram program, InetSocketAddress listener,
-                Background background, Consumer<Readiness> report) {
-        this.identity = identity;
+    TorEntrance(HobnobPeerSecret secret, HobnobProtocol protocol, TorProgram program, InetSocketAddress listener,
+                Background background, Consumer<HobnobReadiness> report) {
+        this.secret = secret;
         this.protocol = protocol;
         this.program = program;
         this.listener = listener;
@@ -47,17 +47,17 @@ final class TorEntrance implements Transport.Entrance {
         try {
             program.requireExecutable();
             while (true) {
-                report.accept(new Readiness.TryingAgain(openUntilItFails()));
+                report.accept(new HobnobReadiness.TryingAgain(openUntilItFails()));
                 Thread.sleep(PAUSE_AFTER_FAILURE);
             }
         } catch (InterruptedException closing) {
             Thread.currentThread().interrupt();
         } catch (TorProblem missing) {
-            report.accept(new Readiness.Unavailable(missing.trouble()));
+            report.accept(new HobnobReadiness.Unavailable(missing.trouble()));
         }
     }
 
-    private Trouble openUntilItFails() throws InterruptedException {
+    private HobnobTrouble openUntilItFails() throws InterruptedException {
         try (TorProgram.Running tor = program.start(TorProgram.Task.HOST)) {
             return switch (protocol.traffic()) {
                 // Tor brings the guests to the app's listener by itself.
@@ -72,41 +72,41 @@ final class TorEntrance implements Transport.Entrance {
         } catch (TorProblem problem) {
             return problem.trouble();
         } catch (IOException | RuntimeException failed) {
-            return new Trouble(Trouble.Kind.FAILED, "Tor could not be started: " + TorProblem.reason(failed));
+            return new HobnobTrouble(HobnobTrouble.Kind.FAILED, "Tor could not be started: " + TorProblem.reason(failed));
         }
     }
 
-    private Trouble serveUntilItEnds(TorProgram.Running tor, InetSocketAddress target) throws IOException, InterruptedException {
+    private HobnobTrouble serveUntilItEnds(TorProgram.Running tor, InetSocketAddress target) throws IOException, InterruptedException {
         byte[] key = keyForTor();
         try {
             OnionAddress address = tor.control().addOnion(key, target, TorDeadline.in(TIME_TO_ANSWER, "Tor control reply timed out"));
-            if (!address.equals(OnionAddress.of(identity.peerId()))) throw TorProblem.failed("Tor reported a different onion service identity");
+            if (!address.equals(OnionAddress.of(secret.peerId()))) throw TorProblem.failed("Tor reported a different onion service identity");
         } finally {
             Arrays.fill(key, (byte) 0);
         }
         long deadline = System.nanoTime() + TIME_TO_CONNECT.toNanos();
         while (!tor.process().waitFor(PAUSE_BETWEEN_CHECKS)) {
             if (tor.control().isConnected(TorDeadline.in(TIME_TO_ANSWER, "Tor control reply timed out")))
-                report.accept(new Readiness.Ready());
+                report.accept(new HobnobReadiness.Ready());
             else if (System.nanoTime() - deadline > 0)
-                report.accept(new Readiness.TryingAgain(new Trouble(Trouble.Kind.TIMED_OUT, "Tor is not connected to its network")));
+                report.accept(new HobnobReadiness.TryingAgain(new HobnobTrouble(HobnobTrouble.Kind.TIMED_OUT, "Tor is not connected to its network")));
         }
-        return new Trouble(Trouble.Kind.FAILED, "Tor daemon exited");
+        return new HobnobTrouble(HobnobTrouble.Kind.FAILED, "Tor daemon exited");
     }
 
     /// Tor takes an Ed25519 key in the form it has after the first step of RFC 8032, section 5.1.5, in base64.
     private byte[] keyForTor() {
-        byte[] secret = identity.secret();
+        byte[] seed = secret.bytes();
         byte[] expanded = new byte[0];
         try {
-            expanded = MessageDigest.getInstance("SHA-512").digest(secret);
+            expanded = MessageDigest.getInstance("SHA-512").digest(seed);
             expanded[0] &= (byte) 0b1111_1000;
             expanded[31] = (byte) ((expanded[31] & 0b0111_1111) | 0b0100_0000);
             return Base64.getEncoder().encode(expanded);
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         } finally {
-            Arrays.fill(secret, (byte) 0);
+            Arrays.fill(seed, (byte) 0);
             Arrays.fill(expanded, (byte) 0);
         }
     }

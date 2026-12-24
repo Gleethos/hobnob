@@ -1,15 +1,15 @@
 package hobnob
 
-import dev.hobnob.api.Command
-import dev.hobnob.api.Connection
+import dev.hobnob.api.HobnobCommand
+import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
-import dev.hobnob.api.Hosting
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.LocalDoor
-import dev.hobnob.api.Readiness
-import dev.hobnob.api.Trouble
-import dev.hobnob.api.Way
+import dev.hobnob.api.HobnobHosting
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobDoor
+import dev.hobnob.api.HobnobReadiness
+import dev.hobnob.api.HobnobTrouble
+import dev.hobnob.api.HobnobWay
 import org.spockframework.runtime.model.parallel.ExecutionMode
 import spock.lang.Execution
 import spock.lang.Narrative
@@ -29,7 +29,7 @@ As in "Connecting on the slow way", a small stand-in takes the place of the prog
 @Execution(ExecutionMode.CONCURRENT)
 class Taking_Time_On_The_Slow_Way_Spec extends HobnobSpecification {
 
-    Identity ada = Identity.random()
+    HobnobPeerSecret ada = HobnobPeerSecret.random()
     StandInProgram program
 
     def setup() { program = closedLater(new StandInProgram(noticeBoard, ada.peerId())) }
@@ -44,27 +44,27 @@ class Taking_Time_On_The_Slow_Way_Spec extends HobnobSpecification {
         given: 'a program that does not get a connection to its network'
             program.isOnline = false
             var host = open(program.settingsFor(ada, CHESS))
-            var slowWay = { (host.state().hosting() as Hosting.On).slowWay() }
+            var slowWay = { (host.state().hosting() as HobnobHosting.On).slowWay() }
 
         when: 'the app tells its peer to host, and 15 seconds go by'
-            host.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
+            host.tell(new HobnobCommand.StartHosting(HobnobListeners.at(closedLater(TcpServer.silent()).address)))
             Thread.sleep(15_000)
 
         then: 'the slow way in is still being prepared'
-            slowWay() == new Readiness.Preparing()
+            slowWay() == new HobnobReadiness.Preparing()
 
         when: '8 more seconds go by'
             Thread.sleep(8_000)
 
         then: 'the state says that this takes too long'
-            (slowWay() as Readiness.TryingAgain).why().kind() == Trouble.Kind.TIMED_OUT
+            (slowWay() as HobnobReadiness.TryingAgain).why().kind() == HobnobTrouble.Kind.TIMED_OUT
 
         when: 'the program is connected after all'
             var before = program.running()*.pid()
             program.isOnline = true
 
         then: 'the slow way in is ready, and still the same program runs'
-            soon.eventually { assert slowWay() == new Readiness.Ready() }
+            soon.eventually { assert slowWay() == new HobnobReadiness.Ready() }
             program.running()*.pid() == before
     }
 
@@ -81,10 +81,10 @@ class Taking_Time_On_The_Slow_Way_Spec extends HobnobSpecification {
                 sayAndFinish(socket, 'HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nHi there')
             }))
             var host = open(program.settingsFor(ada, RECIPES))
-            startHosting(host, Listeners.at(server.address), [Way.SLOW])
+            startHosting(host, HobnobListeners.at(server.address), [HobnobWay.SLOW])
         and: 'a guest that is connected to it'
-            var guest = open(program.settingsFor(Identity.random(), RECIPES))
-            var base = ((connect(guest, ada.peerId()) as Connection.Connected).door() as LocalDoor.Http).base()
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), RECIPES))
+            var base = ((connect(guest, ada.peerId()) as HobnobConnection.Connected).door() as HobnobDoor.Http).base()
 
         when: '11 seconds go by, and then the app of the guest asks for a page'
             Thread.sleep(11_000)

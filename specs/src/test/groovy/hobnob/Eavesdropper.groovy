@@ -1,6 +1,6 @@
 package hobnob
 
-import dev.hobnob.api.PeerId
+import dev.hobnob.api.HobnobPeerId
 
 import java.nio.file.Files
 import java.nio.file.Path
@@ -15,7 +15,7 @@ class Eavesdropper implements AutoCloseable {
     private final ByteArrayOutputStream seen = new ByteArrayOutputStream()
 
     /** Changes the notes of `host` on `noticeBoard`, so that they lead here. */
-    void getInBetween(Path noticeBoard, PeerId host) {
+    void getInBetween(Path noticeBoard, HobnobPeerId host) {
         Files.list(noticeBoard).withCloseable { files -> files.filter { it.fileName.toString().startsWith(host.text()) }.toList() }.each { note ->
             int hostPort = Files.readString(note).findAll(/127\.0\.0\.1:(\d+)/) { it[1] as int }.first()
             Files.writeString(note, "127.0.0.1:${listenFor(hostPort)}\n")

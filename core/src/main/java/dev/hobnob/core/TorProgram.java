@@ -1,6 +1,6 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.Trouble;
+import dev.hobnob.api.HobnobTrouble;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -49,7 +49,7 @@ record TorProgram(Optional<Path> executable, boolean isOnline) {
         return program;
     }
 
-    private static TorProblem unavailable(String details) { return new TorProblem(Trouble.Kind.UNAVAILABLE, details); }
+    private static TorProblem unavailable(String details) { return new TorProblem(HobnobTrouble.Kind.UNAVAILABLE, details); }
 
     /// Starts the program, with a new empty directory for what it writes, and waits until it takes commands.
     Running start(Task task) throws IOException, InterruptedException {

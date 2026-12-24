@@ -2,7 +2,7 @@ package dev.hobnob.core;
 
 import computer.iroh.Endpoint;
 import computer.iroh.EndpointBuilder;
-import dev.hobnob.api.Protocol;
+import dev.hobnob.api.HobnobProtocol;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -13,7 +13,7 @@ import java.util.Objects;
 ///
 /// @param world    where they find each other
 /// @param protocol what is spoken on them. Iroh turns away whoever wants to speak something else
-record IrohEndpoints(IrohWorld world, Protocol protocol) {
+record IrohEndpoints(IrohWorld world, HobnobProtocol protocol) {
 
     private static final Duration TIME_TO_SHUT_DOWN = Duration.ofSeconds(1);
 

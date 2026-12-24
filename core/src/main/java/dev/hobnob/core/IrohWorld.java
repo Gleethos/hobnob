@@ -3,8 +3,8 @@ package dev.hobnob.core;
 import computer.iroh.Endpoint;
 import computer.iroh.EndpointBuilder;
 import computer.iroh.IrohException;
-import dev.hobnob.api.PeerId;
-import dev.hobnob.api.Trouble;
+import dev.hobnob.api.HobnobPeerId;
+import dev.hobnob.api.HobnobTrouble;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -18,10 +18,10 @@ sealed interface IrohWorld {
     void prepare(EndpointBuilder builder) throws IrohException;
 
     /// Where `host` is known to be. None means that Iroh finds out by itself.
-    List<String> addressesOf(PeerId host) throws CannotReach;
+    List<String> addressesOf(HobnobPeerId host) throws CannotReach;
 
     /// Lets others find the endpoint of `host`, which listens at `addresses`, until the result is closed.
-    AutoCloseable announce(PeerId host, List<String> addresses) throws IOException;
+    AutoCloseable announce(HobnobPeerId host, List<String> addresses) throws IOException;
 
     /// Returns once others can find `endpoint`, which was [announced][#announce] before. That is at once when they already can.
     ///
@@ -32,8 +32,8 @@ sealed interface IrohWorld {
     /// when they cannot reach each other directly.
     record Internet() implements IrohWorld {
         @Override public void prepare(EndpointBuilder builder) { builder.applyN0(); }
-        @Override public List<String> addressesOf(PeerId host) { return List.of(); }
-        @Override public AutoCloseable announce(PeerId host, List<String> addresses) { return () -> {}; }
+        @Override public List<String> addressesOf(HobnobPeerId host) { return List.of(); }
+        @Override public AutoCloseable announce(HobnobPeerId host, List<String> addresses) { return () -> {}; }
 
         /// An endpoint that has reached one of the servers tells them where it is, and others ask them.
         @Override public void awaitFindable(Endpoint endpoint, Duration atMost) throws Exception { IrohCall.await(endpoint::online, atMost); }
@@ -43,13 +43,13 @@ sealed interface IrohWorld {
     record ThisDevice(NoticeBoard board) implements IrohWorld {
         @Override public void prepare(EndpointBuilder builder) throws IrohException { bindToThisDevice(builder); }
 
-        @Override public List<String> addressesOf(PeerId host) throws CannotReach {
+        @Override public List<String> addressesOf(HobnobPeerId host) throws CannotReach {
             List<String> addresses = board.read(host);
-            if (addresses.isEmpty()) throw new CannotReach(Trouble.Kind.FAILED, "no note about this peer on the notice board");
+            if (addresses.isEmpty()) throw new CannotReach(HobnobTrouble.Kind.FAILED, "no note about this peer on the notice board");
             return addresses;
         }
 
-        @Override public AutoCloseable announce(PeerId host, List<String> addresses) throws IOException {
+        @Override public AutoCloseable announce(HobnobPeerId host, List<String> addresses) throws IOException {
             return board.put(host, addresses);
         }
 
@@ -62,8 +62,8 @@ sealed interface IrohWorld {
         private static final String NOWHERE = "127.0.0.1:9";
 
         @Override public void prepare(EndpointBuilder builder) throws IrohException { bindToThisDevice(builder); }
-        @Override public List<String> addressesOf(PeerId host) { return List.of(NOWHERE); }
-        @Override public AutoCloseable announce(PeerId host, List<String> addresses) { return () -> {}; }
+        @Override public List<String> addressesOf(HobnobPeerId host) { return List.of(NOWHERE); }
+        @Override public AutoCloseable announce(HobnobPeerId host, List<String> addresses) { return () -> {}; }
 
         @Override public void awaitFindable(Endpoint endpoint, Duration atMost) throws Exception {
             Thread.sleep(atMost);

@@ -5,10 +5,10 @@ import computer.iroh.Connection;
 import computer.iroh.Endpoint;
 import computer.iroh.EndpointAddr;
 import computer.iroh.EndpointId;
-import dev.hobnob.api.Identity;
-import dev.hobnob.api.PeerId;
-import dev.hobnob.api.Readiness;
-import dev.hobnob.api.Trouble;
+import dev.hobnob.api.HobnobPeerSecret;
+import dev.hobnob.api.HobnobPeerId;
+import dev.hobnob.api.HobnobReadiness;
+import dev.hobnob.api.HobnobTrouble;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -24,15 +24,15 @@ import java.util.function.Consumer;
 /// networks allow it, and through a relay that cannot read them otherwise.
 final class IrohTransport implements Transport {
 
-    private final Identity identity;
+    private final HobnobPeerSecret secret;
     private final IrohEndpoints endpoints;
     private final IrohWorld world;
     private final Duration patience;
     private final GuestAddresses guestAddresses;
     private final Background background;
 
-    IrohTransport(Identity identity, IrohEndpoints endpoints, Duration patience, GuestAddresses guestAddresses, Background background) {
-        this.identity = identity;
+    IrohTransport(HobnobPeerSecret secret, IrohEndpoints endpoints, Duration patience, GuestAddresses guestAddresses, Background background) {
+        this.secret = secret;
         this.endpoints = endpoints;
         this.world = endpoints.world();
         this.patience = patience;
@@ -40,7 +40,7 @@ final class IrohTransport implements Transport {
         this.background = background;
     }
 
-    @Override public Link reach(PeerId host) throws CannotReach, InterruptedException {
+    @Override public Link reach(HobnobPeerId host) throws CannotReach, InterruptedException {
         try {
             Endpoint endpoint = endpoints.open(secretFor(host), patience);
             Connection connection = null;
@@ -52,17 +52,17 @@ final class IrohTransport implements Transport {
                 if (connection == null) background.start("iroh-shutdown", () -> IrohEndpoints.close(endpoint));
             }
         } catch (TimeoutException late) {
-            throw new CannotReach(Trouble.Kind.TIMED_OUT, "Iroh dial timed out");
+            throw new CannotReach(HobnobTrouble.Kind.TIMED_OUT, "Iroh dial timed out");
         } catch (CannotReach | InterruptedException known) {
             throw known;
         } catch (LinkageError missing) {
-            throw new CannotReach(Trouble.Kind.UNAVAILABLE, "Iroh unavailable: " + IrohCall.reason(missing));
+            throw new CannotReach(HobnobTrouble.Kind.UNAVAILABLE, "Iroh unavailable: " + IrohCall.reason(missing));
         } catch (Exception failed) {
-            throw new CannotReach(Trouble.Kind.FAILED, "Iroh dial failed: " + IrohCall.reason(failed));
+            throw new CannotReach(HobnobTrouble.Kind.FAILED, "Iroh dial failed: " + IrohCall.reason(failed));
         }
     }
 
-    private Connection connect(Endpoint endpoint, PeerId host) throws Exception {
+    private Connection connect(Endpoint endpoint, HobnobPeerId host) throws Exception {
         try (var id = EndpointId.Companion.fromBytes(host.publicKey());
              var address = new EndpointAddr(id, null, world.addressesOf(host))) {
             var connection = Objects.requireNonNull(IrohCall.<Connection>await(
@@ -77,18 +77,18 @@ final class IrohTransport implements Transport {
 
     /// The key that this peer shows to `host`: made from its secret and the host, so that the host
     /// recognizes a guest that comes again, but two hosts cannot tell that they have the same guest.
-    private byte[] secretFor(PeerId host) {
+    private byte[] secretFor(HobnobPeerId host) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
-            digest.update(identity.secret());
+            digest.update(secret.bytes());
             return digest.digest(host.publicKey());
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
     }
 
-    @Override public Entrance letGuestsIn(InetSocketAddress listener, Consumer<Readiness> report) {
-        return new IrohEntrance(identity, endpoints, listener, guestAddresses, background, report);
+    @Override public Entrance letGuestsIn(InetSocketAddress listener, Consumer<HobnobReadiness> report) {
+        return new IrohEntrance(secret, endpoints, listener, guestAddresses, background, report);
     }
 
     private final class IrohLink implements Link {

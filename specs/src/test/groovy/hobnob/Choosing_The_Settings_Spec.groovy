@@ -1,11 +1,11 @@
 package hobnob
 
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Network
-import dev.hobnob.api.Network.Obstacle
-import dev.hobnob.api.Patience
-import dev.hobnob.api.Protocol
-import dev.hobnob.api.Settings
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobNetwork
+import dev.hobnob.api.HobnobNetwork.Obstacle
+import dev.hobnob.api.HobnobPatience
+import dev.hobnob.api.HobnobProtocol
+import dev.hobnob.api.HobnobSettings
 import spock.lang.Narrative
 import spock.lang.Rollup
 import spock.lang.Specification
@@ -18,48 +18,48 @@ import java.time.Duration
 @Title('Choosing the settings')
 @Narrative('''
 An app opens its Hobnob with settings: who it is, what it speaks, and where to look for others. Two of them every app has to choose,
-its identity and its protocol. The others have values that suit most apps, and which an app can replace one by one.
+its secret and its protocol. The others have values that suit most apps, and which an app can replace one by one.
 ''')
-@Subject([Settings, Patience, Protocol, Network])
+@Subject([HobnobSettings, HobnobPatience, HobnobProtocol, HobnobNetwork])
 class Choosing_The_Settings_Spec extends Specification {
 
     def 'An app only has to say who it is and what it speaks'() {
         reportInfo """
-            The identity decides under which peer id others find this app, and the protocol which apps it understands. On the
+            The secret decides under which peer id others find this app, and the protocol which apps it understands. On the
             internet, most apps add the program for the slow way with `withSlowWayProgram`: without it there are networks from which they
             get nowhere.
         """
-        given: 'an identity and a protocol'
-            var identity = Identity.random()
-            var protocol = Protocol.bytes('chess/1')
+        given: 'a secret and a protocol'
+            var secret = HobnobPeerSecret.random()
+            var protocol = HobnobProtocol.bytes('chess/1')
 
         when: 'an app makes settings from the two'
-            var settings = Settings.of(identity, protocol)
+            var settings = HobnobSettings.of(secret, protocol)
 
         then: 'they are for the internet without obstacles, with the usual patience, and without a program for the slow way'
-            settings.identity() == identity
+            settings.secret() == secret
             settings.protocol() == protocol
-            settings.network() == Network.internet()
+            settings.network() == HobnobNetwork.internet()
             settings.network().obstacles().empty
-            settings.patience() == new Patience(Duration.ofSeconds(3), Duration.ofSeconds(45))
+            settings.patience() == new HobnobPatience(Duration.ofSeconds(3), Duration.ofSeconds(45))
             settings.slowWayProgram().empty
     }
 
     def 'Each setting can be replaced on its own'() {
         given: 'the settings of an app'
-            var settings = Settings.of(Identity.random(), Protocol.bytes('chess/1'))
-            var patience = new Patience(Duration.ofSeconds(1), Duration.ofMinutes(2))
-            var network = Network.onThisDevice(Path.of('/tmp/board'))
+            var settings = HobnobSettings.of(HobnobPeerSecret.random(), HobnobProtocol.bytes('chess/1'))
+            var patience = new HobnobPatience(Duration.ofSeconds(1), Duration.ofMinutes(2))
+            var network = HobnobNetwork.onThisDevice(Path.of('/tmp/board'))
             var program = Path.of('/opt/chess/slow-way/tor')
 
         when: 'the app replaces all that can be replaced, one after the other'
             var others = settings.withPatience(patience).withNetwork(network).withSlowWayProgram(program)
 
         then: 'the new settings have all of them, and what was not replaced'
-            others == new Settings(settings.identity(), settings.protocol(), network, patience, Optional.of(program))
+            others == new HobnobSettings(settings.secret(), settings.protocol(), network, patience, Optional.of(program))
 
         and: 'the settings from before are still the same'
-            settings == Settings.of(settings.identity(), settings.protocol())
+            settings == HobnobSettings.of(settings.secret(), settings.protocol())
     }
 
     @Rollup
@@ -84,8 +84,8 @@ class Choosing_The_Settings_Spec extends Specification {
 
         where:
             world                 | network
-            'internet'            | Network.internet()
-            'world on one device' | Network.onThisDevice(Path.of('/tmp/board'))
+            'internet'            | HobnobNetwork.internet()
+            'world on one device' | HobnobNetwork.onThisDevice(Path.of('/tmp/board'))
     }
 
     @Rollup
@@ -96,13 +96,13 @@ class Choosing_The_Settings_Spec extends Specification {
             within one if it works at all.
         """
         when: 'an app has a patience of #time for one of the two ways'
-            new Patience(time, Duration.ofSeconds(1))
+            new HobnobPatience(time, Duration.ofSeconds(1))
 
         then: 'it is refused'
             thrown(IllegalArgumentException)
 
         when: 'it has the same patience for the other one'
-            new Patience(Duration.ofSeconds(1), time)
+            new HobnobPatience(Duration.ofSeconds(1), time)
 
         then: 'that is refused too'
             thrown(IllegalArgumentException)
@@ -118,11 +118,11 @@ class Choosing_The_Settings_Spec extends Specification {
             in it, and only characters that are the same everywhere.
         """
         expect: 'that such names are taken'
-            Protocol.http('my-recipes/1').name() == 'my-recipes/1'
-            Protocol.bytes('x' * 100).name().length() == 100
+            HobnobProtocol.http('my-recipes/1').name() == 'my-recipes/1'
+            HobnobProtocol.bytes('x' * 100).name().length() == 100
 
         when: 'an app chooses another name'
-            Protocol.bytes(name)
+            HobnobProtocol.bytes(name)
 
         then: 'it is refused'
             thrown(IllegalArgumentException)

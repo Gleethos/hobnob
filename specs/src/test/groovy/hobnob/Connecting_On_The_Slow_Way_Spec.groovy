@@ -1,15 +1,15 @@
 package hobnob
 
-import dev.hobnob.api.Command
-import dev.hobnob.api.Connection
+import dev.hobnob.api.HobnobCommand
+import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.LocalDoor
-import dev.hobnob.api.Patience
-import dev.hobnob.api.Protocol
-import dev.hobnob.api.Trouble
-import dev.hobnob.api.Way
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobDoor
+import dev.hobnob.api.HobnobPatience
+import dev.hobnob.api.HobnobProtocol
+import dev.hobnob.api.HobnobTrouble
+import dev.hobnob.api.HobnobWay
 import org.spockframework.runtime.model.parallel.ExecutionMode
 import spock.lang.Execution
 import spock.lang.Narrative
@@ -34,7 +34,7 @@ connects two peers is shown in "Connecting over the internet".
 @Execution(ExecutionMode.CONCURRENT)
 class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
 
-    Identity ada = Identity.random()
+    HobnobPeerSecret ada = HobnobPeerSecret.random()
     StandInProgram program
 
     def setup() { program = closedLater(new StandInProgram(noticeBoard, ada.peerId())) }
@@ -50,14 +50,14 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
         """
         given: 'Ada hosts a server'
             var host = open(program.settingsFor(ada, protocol))
-            startHosting(host, Listeners.at(closedLater(server()).address), [Way.SLOW])
+            startHosting(host, HobnobListeners.at(closedLater(server()).address), [HobnobWay.SLOW])
 
         when: 'Ben connects to her peer id'
-            var guest = open(program.settingsFor(Identity.random(), protocol))
-            var connection = connect(guest, ada.peerId()) as Connection.Connected
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), protocol))
+            var connection = connect(guest, ada.peerId()) as HobnobConnection.Connected
 
         then: 'he is connected on the slow way, and gets an answer on one socket after the other'
-            connection.way() == Way.SLOW
+            connection.way() == HobnobWay.SLOW
             (1..3).collect { talk(connection.door()) } == [answer] * 3
 
         where:
@@ -74,15 +74,15 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
         """
         given: 'a host that speaks version 2 of a protocol'
             var server = closedLater(TcpServer.shouting())
-            var host = open(program.settingsFor(ada, Protocol.bytes('chess/2')))
-            startHosting(host, Listeners.at(server.address), [Way.SLOW])
+            var host = open(program.settingsFor(ada, HobnobProtocol.bytes('chess/2')))
+            startHosting(host, HobnobListeners.at(server.address), [HobnobWay.SLOW])
 
         when: 'a guest that speaks version 1 connects'
-            var guest = open(program.settingsFor(Identity.random(), Protocol.bytes('chess/1')))
-            var connection = connect(guest, ada.peerId()) as Connection.Unreachable
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), HobnobProtocol.bytes('chess/1')))
+            var connection = connect(guest, ada.peerId()) as HobnobConnection.Unreachable
 
         then: 'it does not get in, and the server of the host has not heard of it'
-            connection.slowWay().kind() == Trouble.Kind.FAILED
+            connection.slowWay().kind() == HobnobTrouble.Kind.FAILED
             server.callers.empty
     }
 
@@ -91,7 +91,7 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
         reportInfo """
             Much can go wrong between two devices. An app has to tell the person two things apart: whether nobody answered, so that it may help to wait
             and to try again (`TIMED_OUT`), or whether there was an answer, and it was a no (`FAILED`). Whatever comes back, also something that
-            makes no sense, Hobnob does not wait longer than the app's `Patience` says.
+            makes no sense, Hobnob does not wait longer than the app's `HobnobPatience` says.
         """
         given: 'a program that takes the wish for a connection, and whose network then #does'
             program.serveGuest = { Socket socket ->
@@ -100,8 +100,8 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
             }
 
         when: 'a guest connects'
-            var patience = new Patience(Duration.ofMillis(200), Duration.ofSeconds(1))
-            var connection = connect(open(program.settingsFor(Identity.random(), CHESS).withPatience(patience)), ada.peerId()) as Connection.Unreachable
+            var patience = new HobnobPatience(Duration.ofMillis(200), Duration.ofSeconds(1))
+            var connection = connect(open(program.settingsFor(HobnobPeerSecret.random(), CHESS).withPatience(patience)), ada.peerId()) as HobnobConnection.Unreachable
 
         then: 'the state says what went wrong'
             connection.slowWay().kind() == kind
@@ -109,16 +109,16 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
 
         where:
             does                                   | answer                               | staysOpen || kind
-            'does not answer'                      | []                                   | true      || Trouble.Kind.TIMED_OUT
-            'hangs up'                             | []                                   | false     || Trouble.Kind.FAILED
-            'asks for a password'                  | [5, 2]                               | true      || Trouble.Kind.FAILED
-            'does not find the host'               | [5, 0, 5, 4, 0, 1, 0, 0, 0, 0, 0, 0] | true      || Trouble.Kind.FAILED
-            'hangs up in the middle of its answer' | [5, 0, 5, 0, 0, 1, 0, 0]             | false     || Trouble.Kind.FAILED
-            'answers in another version'           | [5, 0, 4, 0, 0, 1, 0, 0, 0, 0, 0, 0] | true      || Trouble.Kind.FAILED
-            'answers something without a meaning'  | [5, 0, 5, 0, 7, 1, 0, 0, 0, 0, 0, 0] | true      || Trouble.Kind.FAILED
-            'names an unknown kind of address'     | [5, 0, 5, 0, 0, 9, 0, 0, 0, 0, 0, 0] | true      || Trouble.Kind.FAILED
-            'finds a host that then says nothing'  | [5, 0, 5, 0, 0, 1, 0, 0, 0, 0, 0, 0] | true      || Trouble.Kind.TIMED_OUT
-            'finds a host that then hangs up'      | [5, 0, 5, 0, 0, 1, 0, 0, 0, 0, 0, 0] | false     || Trouble.Kind.FAILED
+            'does not answer'                      | []                                   | true      || HobnobTrouble.Kind.TIMED_OUT
+            'hangs up'                             | []                                   | false     || HobnobTrouble.Kind.FAILED
+            'asks for a password'                  | [5, 2]                               | true      || HobnobTrouble.Kind.FAILED
+            'does not find the host'               | [5, 0, 5, 4, 0, 1, 0, 0, 0, 0, 0, 0] | true      || HobnobTrouble.Kind.FAILED
+            'hangs up in the middle of its answer' | [5, 0, 5, 0, 0, 1, 0, 0]             | false     || HobnobTrouble.Kind.FAILED
+            'answers in another version'           | [5, 0, 4, 0, 0, 1, 0, 0, 0, 0, 0, 0] | true      || HobnobTrouble.Kind.FAILED
+            'answers something without a meaning'  | [5, 0, 5, 0, 7, 1, 0, 0, 0, 0, 0, 0] | true      || HobnobTrouble.Kind.FAILED
+            'names an unknown kind of address'     | [5, 0, 5, 0, 0, 9, 0, 0, 0, 0, 0, 0] | true      || HobnobTrouble.Kind.FAILED
+            'finds a host that then says nothing'  | [5, 0, 5, 0, 0, 1, 0, 0, 0, 0, 0, 0] | true      || HobnobTrouble.Kind.TIMED_OUT
+            'finds a host that then hangs up'      | [5, 0, 5, 0, 0, 1, 0, 0, 0, 0, 0, 0] | false     || HobnobTrouble.Kind.FAILED
     }
 
     @Rollup
@@ -129,11 +129,11 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
         """
         given: 'a host'
             var host = open(program.settingsFor(ada, CHESS))
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address), [Way.SLOW])
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address), [HobnobWay.SLOW])
 
         when: 'a guest connects, and the program answers with #form'
             program.serveGuest = { Socket socket -> program.leadToHost(socket, answer) }
-            var connection = connect(open(program.settingsFor(Identity.random(), CHESS)), ada.peerId()) as Connection.Connected
+            var connection = connect(open(program.settingsFor(HobnobPeerSecret.random(), CHESS)), ada.peerId()) as HobnobConnection.Connected
 
         then: 'the two understand each other'
             talk(connection.door()) == 'HELLO'
@@ -152,20 +152,20 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
         """
         given: 'a guest that is connected on the slow way'
             var host = open(program.settingsFor(ada, CHESS))
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address), [Way.SLOW])
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address), [HobnobWay.SLOW])
             var programsOfHost = program.running()*.pid()
-            var guest = open(program.settingsFor(Identity.random(), CHESS))
-            var before = connect(guest, ada.peerId()) as Connection.Connected
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), CHESS))
+            var before = connect(guest, ada.peerId()) as HobnobConnection.Connected
             var programOfGuest = program.running().find { !(it.pid() in programsOfHost) }
 
         when: 'something ends the program of the guest'
             programOfGuest.destroyForcibly()
 
         then: 'the connection is lost'
-            soon.eventually { assert guest.state().connectionTo(ada.peerId()).get() == new Connection.Lost() }
+            soon.eventually { assert guest.state().connectionTo(ada.peerId()).get() == new HobnobConnection.Lost() }
 
         when: 'the app of the guest connects again'
-            var after = connect(guest, ada.peerId()) as Connection.Connected
+            var after = connect(guest, ada.peerId()) as HobnobConnection.Connected
 
         then: 'it gets an answer through another door'
             after.door() != before.door()
@@ -184,20 +184,20 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
                 try { socket.inputStream.readAllBytes() } finally { ends << 'over' }
             }))
             var host = open(program.settingsFor(ada, CHESS))
-            startHosting(host, Listeners.at(server.address), [Way.SLOW])
-            var guest = open(program.settingsFor(Identity.random(), CHESS))
-            var socket = enter((connect(guest, ada.peerId()) as Connection.Connected).door() as LocalDoor.Bytes)
+            startHosting(host, HobnobListeners.at(server.address), [HobnobWay.SLOW])
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), CHESS))
+            var socket = enter((connect(guest, ada.peerId()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
             assert socket.inputStream.read() == ('!' as char) as int
             var programs = program.running()*.pid().toSet()
 
         when: 'the app of the guest tells it to disconnect'
-            guest.tell(new Command.Disconnect(ada.peerId()))
+            guest.tell(new HobnobCommand.Disconnect(ada.peerId()))
 
         then: 'the server of the host hears that the socket is over'
             ends.poll(10, TimeUnit.SECONDS) == 'over'
 
         and: 'the program of the guest still runs, and serves the next connection'
-            connect(guest, ada.peerId()) instanceof Connection.Connected
+            connect(guest, ada.peerId()) instanceof HobnobConnection.Connected
             program.running()*.pid().toSet() == programs
     }
 
@@ -208,9 +208,9 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
         """
         given: 'a guest that has a socket to a server that says nothing'
             var host = open(program.settingsFor(ada, CHESS))
-            startHosting(host, Listeners.at(closedLater(TcpServer.silent()).address), [Way.SLOW])
-            var guest = open(program.settingsFor(Identity.random(), CHESS))
-            var socket = enter((connect(guest, ada.peerId()) as Connection.Connected).door() as LocalDoor.Bytes)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.silent()).address), [HobnobWay.SLOW])
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), CHESS))
+            var socket = enter((connect(guest, ada.peerId()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes)
             say(socket, 'is anybody there?')
 
         when: 'the app of the guest closes its Hobnob'
@@ -231,7 +231,7 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
         given: 'a host'
             var server = closedLater(TcpServer.shouting())
             var host = open(program.settingsFor(ada, CHESS))
-            startHosting(host, Listeners.at(server.address), [Way.SLOW])
+            startHosting(host, HobnobListeners.at(server.address), [HobnobWay.SLOW])
 
         when: 'somebody comes in through the network of the slow way, and says something else than the name of the protocol'
             var wayIn = program.waysIn.first()
@@ -251,9 +251,9 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
     }
 
     /** Says hello through `door`, or asks for the page `hello`, and gives the answer. */
-    private String talk(LocalDoor door) {
-        if (door instanceof LocalDoor.Http) return door.base().resolve('hello').toURL().text
-        var socket = enter(door as LocalDoor.Bytes)
+    private String talk(HobnobDoor door) {
+        if (door instanceof HobnobDoor.Http) return door.base().resolve('hello').toURL().text
+        var socket = enter(door as HobnobDoor.Bytes)
         sayAndFinish(socket, 'hello')
         return readAll(socket)
     }

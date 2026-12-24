@@ -1,13 +1,13 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.Protocol;
+import dev.hobnob.api.HobnobProtocol;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
-/// How a stream begins between two Hobnobs whose protocol is [any bytes][Protocol.Traffic#BYTES]: each side
+/// How a stream begins between two Hobnobs whose protocol is [any bytes][HobnobProtocol.Traffic#BYTES]: each side
 /// sends the protocol's name and a line's end, the guest first.
 ///
 /// A host does not notice a new stream before something comes through it, so without this, a protocol in
@@ -20,7 +20,7 @@ final class StreamGreeting {
 
     /// Begins `stream` as the guest, and gives what comes after the greeting. The answer of the host is read together with the first bytes
     /// that follow it, so that nobody waits for it.
-    static DuplexStream begin(Protocol protocol, DuplexStream stream) throws IOException {
+    static DuplexStream begin(HobnobProtocol protocol, DuplexStream stream) throws IOException {
         return switch (protocol.traffic()) {
             case HTTP -> stream;
             case BYTES -> {
@@ -36,7 +36,7 @@ final class StreamGreeting {
     }
 
     /// Waits for the greeting of a guest, answers it, and gives what comes after it.
-    static DuplexStream answer(Protocol protocol, DuplexStream stream) throws IOException {
+    static DuplexStream answer(HobnobProtocol protocol, DuplexStream stream) throws IOException {
         return switch (protocol.traffic()) {
             case HTTP -> stream;
             case BYTES -> {
@@ -47,22 +47,22 @@ final class StreamGreeting {
         };
     }
 
-    private static void say(Protocol protocol, DuplexStream stream) throws IOException {
+    private static void say(HobnobProtocol protocol, DuplexStream stream) throws IOException {
         stream.output().write((protocol.name() + "\n").getBytes(StandardCharsets.US_ASCII));
     }
 
-    private static void expect(Protocol protocol, DuplexStream stream) throws IOException {
+    private static void expect(HobnobProtocol protocol, DuplexStream stream) throws IOException {
         if (!FirstLine.read(stream.input()).equals(protocol.name())) throw new IOException("the other side speaks another protocol");
     }
 
     /// Reads the host's part of the greeting before anything else that comes from it.
     private static final class Answered implements DuplexStream {
 
-        private final Protocol protocol;
+        private final HobnobProtocol protocol;
         private final DuplexStream stream;
         private boolean isAnswered = false;
 
-        Answered(Protocol protocol, DuplexStream stream) {
+        Answered(HobnobProtocol protocol, DuplexStream stream) {
             this.protocol = protocol;
             this.stream = stream;
         }

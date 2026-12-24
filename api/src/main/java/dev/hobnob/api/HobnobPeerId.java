@@ -8,19 +8,19 @@ import java.util.regex.Pattern;
 /// it as a QR code, or sends it in a link. It is not a secret: whoever has it can knock, and nobody
 /// can pretend to be this peer with it.
 ///
-/// It is the public key of the peer's [Identity].
+/// It is the public key of the peer's [HobnobPeerSecret].
 ///
 /// @param text the Ed25519 public key as 52 characters: RFC 4648 base32, in lowercase and without
 ///             padding, of its 32 bytes. The constructor takes either case, as a QR code is smaller in
 ///             uppercase. It also takes a last character with bits that mean nothing, and clears them, so
-///             that the same key is always the same [PeerId]
+///             that the same key is always the same [HobnobPeerId]
 /// @throws IllegalArgumentException when `text` is not 52 characters of base32
-public record PeerId(String text) {
+public record HobnobPeerId(String text) {
 
     static final int BYTES = 32;
     private static final Pattern TEXT = Pattern.compile("[a-zA-Z2-7]{52}");
 
-    public PeerId {
+    public HobnobPeerId {
         if (!isPeerId(text)) throw new IllegalArgumentException("not a peer's id: " + text);
         text = Base32.encode(Base32.decode(text.toLowerCase(Locale.ROOT), BYTES));
     }
@@ -31,9 +31,9 @@ public record PeerId(String text) {
     /// The peer with the Ed25519 public key `publicKey`.
     ///
     /// @throws IllegalArgumentException when these are not 32 bytes
-    public static PeerId of(byte[] publicKey) {
+    public static HobnobPeerId of(byte[] publicKey) {
         if (publicKey.length != BYTES) throw new IllegalArgumentException("not 32 bytes, but " + publicKey.length);
-        return new PeerId(Base32.encode(publicKey));
+        return new HobnobPeerId(Base32.encode(publicKey));
     }
 
     /// The 32 bytes of the Ed25519 public key. Changing them changes nothing here.

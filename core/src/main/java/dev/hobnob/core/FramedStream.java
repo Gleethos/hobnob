@@ -7,7 +7,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 /// A stream that says by itself where each direction ends. All streams of a protocol that is
-/// [any bytes][dev.hobnob.api.Protocol.Traffic#BYTES] are sent this way, after the [greeting][StreamGreeting].
+/// [any bytes][dev.hobnob.api.HobnobProtocol.Traffic#BYTES] are sent this way, after the [greeting][StreamGreeting].
 ///
 /// Tor cannot end one direction alone: when one side has finished, the other cannot answer any more. And no way tells
 /// for sure whether the other side has finished or was cut off. So the bytes are sent in frames: two bytes with the

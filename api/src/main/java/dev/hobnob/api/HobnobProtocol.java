@@ -6,27 +6,27 @@ import java.util.regex.Pattern;
 /// `my-chess/1`.
 ///
 /// Host and guest need the same protocol to understand each other. A guest with another one is
-/// turned away, and to it the host is [Connection.Unreachable]. So an app counts up the number in the name when it changes what it says in a way that
+/// turned away, and to it the host is [HobnobConnection.Unreachable]. So an app counts up the number in the name when it changes what it says in a way that
 /// older versions of it do not understand. The one exception is [Traffic#HTTP] on the slow way, where
 /// nothing tells the host which protocol a guest speaks.
 ///
 /// @param name    1 to 100 visible ASCII characters without a space
 /// @param traffic what kind of language it is
 /// @throws IllegalArgumentException when `name` is not such a name
-public record Protocol(String name, Traffic traffic) {
+public record HobnobProtocol(String name, Traffic traffic) {
 
     private static final Pattern NAME = Pattern.compile("[!-~]{1,100}");
 
-    public Protocol {
+    public HobnobProtocol {
         if (!NAME.matcher(name).matches()) throw new IllegalArgumentException("not a protocol's name: " + name);
     }
 
     /// A protocol in which the guest sends HTTP/1.1 requests, and the host is a web server.
-    public static Protocol http(String name) { return new Protocol(name, Traffic.HTTP); }
+    public static HobnobProtocol http(String name) { return new HobnobProtocol(name, Traffic.HTTP); }
 
     /// A protocol in which both sides send whatever they like, and either may begin.
-    public static Protocol bytes(String name) { return new Protocol(name, Traffic.BYTES); }
+    public static HobnobProtocol bytes(String name) { return new HobnobProtocol(name, Traffic.BYTES); }
 
-    /// What kind of language a [Protocol] is. It decides which [LocalDoor] a guest gets.
+    /// What kind of language a [HobnobProtocol] is. It decides which [HobnobDoor] a guest gets.
     public enum Traffic { HTTP, BYTES }
 }

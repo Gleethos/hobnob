@@ -1,7 +1,7 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.PeerId;
-import dev.hobnob.api.Readiness;
+import dev.hobnob.api.HobnobPeerId;
+import dev.hobnob.api.HobnobReadiness;
 
 import java.net.InetSocketAddress;
 import java.util.function.Consumer;
@@ -12,14 +12,14 @@ import java.util.function.Consumer;
 interface Transport extends AutoCloseable {
 
     /// Connects to `host`. Takes as long as the settings' patience says, and tries once.
-    Link reach(PeerId host) throws CannotReach, InterruptedException;
+    Link reach(HobnobPeerId host) throws CannotReach, InterruptedException;
 
     /// Lets guests in and brings them to `listener`, until the result is closed. Returns at once, and
     /// goes on in the background, trying again when it fails. When the result's `close()` returns, no
     /// guest reaches `listener` this way any more.
     ///
     /// @param report hears how it goes, each time that changes
-    Entrance letGuestsIn(InetSocketAddress listener, Consumer<Readiness> report);
+    Entrance letGuestsIn(InetSocketAddress listener, Consumer<HobnobReadiness> report);
 
     /// Releases what the links share. They are closed before.
     @Override default void close() {}

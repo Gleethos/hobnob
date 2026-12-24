@@ -1,6 +1,6 @@
 package dev.hobnob.core;
 
-import dev.hobnob.api.PeerId;
+import dev.hobnob.api.HobnobPeerId;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,7 +17,7 @@ record NoticeBoard(Path directory, String way) {
     private static final int MOST_BYTES = 4096;
 
     /// Puts up the note of `host`, until the result is closed.
-    AutoCloseable put(PeerId host, List<String> addresses) throws IOException {
+    AutoCloseable put(HobnobPeerId host, List<String> addresses) throws IOException {
         Files.createDirectories(directory);
         Path note = noteOf(host);
         // Nobody reads half a note, as it is there at once.
@@ -35,7 +35,7 @@ record NoticeBoard(Path directory, String way) {
     }
 
     /// The addresses in the note of `host`; none when there is no note, or something that is too large to be one.
-    List<String> read(PeerId host) {
+    List<String> read(HobnobPeerId host) {
         try {
             Path note = noteOf(host);
             return Files.size(note) > MOST_BYTES ? List.of() : Files.readAllLines(note);
@@ -44,5 +44,5 @@ record NoticeBoard(Path directory, String way) {
         }
     }
 
-    private Path noteOf(PeerId host) { return directory.resolve(host + "." + way); }
+    private Path noteOf(HobnobPeerId host) { return directory.resolve(host + "." + way); }
 }

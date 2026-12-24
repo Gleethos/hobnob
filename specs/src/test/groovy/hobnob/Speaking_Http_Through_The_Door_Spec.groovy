@@ -1,9 +1,9 @@
 package hobnob
 
-import dev.hobnob.api.Connection
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.LocalDoor
+import dev.hobnob.api.HobnobConnection
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobDoor
 import spock.lang.Narrative
 import spock.lang.Rollup
 import spock.lang.Subject
@@ -23,7 +23,7 @@ path. So Hobnob takes it out of each request.
 Almost everything else gets through as it is, in all the forms that HTTP/1.1 has for sending something. The one
 exception is the offer to go on with HTTP/2, which Hobnob leaves out.
 ''')
-@Subject(LocalDoor.Http)
+@Subject(HobnobDoor.Http)
 class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
 
     WebServer recipes
@@ -31,10 +31,10 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
 
     def setup() {
         recipes = closedLater(new WebServer('/': 'All recipes', '/soup': 'Boil the water first.', '/cake': 'Beat the eggs.'))
-        var host = open(Identity.random(), RECIPES)
-        startHosting(host, Listeners.at(recipes.address))
-        var guest = open(Identity.random(), RECIPES)
-        base = ((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Http).base()
+        var host = open(HobnobPeerSecret.random(), RECIPES)
+        startHosting(host, HobnobListeners.at(recipes.address))
+        var guest = open(HobnobPeerSecret.random(), RECIPES)
+        base = ((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Http).base()
     }
 
     def 'A client sends several requests on one socket, as most clients do'() {
@@ -90,11 +90,11 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
         """
         given: 'a host with a server that sends back what it got, once the guest has finished'
             var mirror = closedLater(new TcpServer({ Socket socket -> socket.outputStream.write(socket.inputStream.readAllBytes()) }))
-            var host = open(Identity.random(), RECIPES)
-            startHosting(host, Listeners.at(mirror.address))
+            var host = open(HobnobPeerSecret.random(), RECIPES)
+            startHosting(host, HobnobListeners.at(mirror.address))
         and: 'a guest with a socket to the port of its door'
-            var guest = open(Identity.random(), RECIPES)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Http
+            var guest = open(HobnobPeerSecret.random(), RECIPES)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Http
             var socket = closedLater(new Socket(door.base().host, door.base().port))
             socket.soTimeout = 10_000
         and: 'two requests, with headers in an unusual form'
@@ -199,10 +199,10 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
                 sayAndFinish(socket, 'HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
                 if (goesOn == 'reads the rest') socket.inputStream.transferTo(OutputStream.nullOutputStream())
             }))
-            var host = open(Identity.random(), RECIPES)
-            startHosting(host, Listeners.at(server.address))
-            var guest = open(Identity.random(), RECIPES)
-            var door = ((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Http).base()
+            var host = open(HobnobPeerSecret.random(), RECIPES)
+            startHosting(host, HobnobListeners.at(server.address))
+            var guest = open(HobnobPeerSecret.random(), RECIPES)
+            var door = ((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Http).base()
 
         when: 'an app sends a file of 20 megabytes on each of 10 sockets, and reads the answers at the same time'
             var answers = (1..10).collect {
@@ -285,11 +285,11 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
                 say(socket, 'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
                 input.transferTo(socket.outputStream)
             }))
-            var host = open(Identity.random(), RECIPES)
-            startHosting(host, Listeners.at(echo.address))
+            var host = open(HobnobPeerSecret.random(), RECIPES)
+            startHosting(host, HobnobListeners.at(echo.address))
         and: 'a guest that is connected to it'
-            var guest = open(Identity.random(), RECIPES)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Http
+            var guest = open(HobnobPeerSecret.random(), RECIPES)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Http
             var socket = closedLater(new Socket(door.base().host, door.base().port))
             socket.soTimeout = 10_000
 

@@ -2,20 +2,20 @@ package dev.hobnob.api;
 
 /// One peer, as an app holds it: a state to read, and commands to give.
 ///
-/// An app gets one from `HobnobCore.open(settings)`, in the module `core`. It tells it to [host][Command.StartHosting], to
-/// [connect][Command.Connect] to another peer, or both, and reads in the [state][#state()] how that
+/// An app gets one from `HobnobCore.open(settings)`, in the module `core`. It tells it to [host][HobnobCommand.StartHosting], to
+/// [connect][HobnobCommand.Connect] to another peer, or both, and reads in the [state][#state()] how that
 /// goes. What the app and its peers say to each other goes through ordinary sockets, whose local
 /// addresses are in the state.
 ///
 /// ```java
 /// // Ada lets others play chess with the program that listens at 127.0.0.1:5000.
-/// var ada = HobnobCore.open(Settings.of(identity, Protocol.bytes("my-chess/1")));
-/// ada.tell(new Command.StartHosting(Listeners.at(new InetSocketAddress("127.0.0.1", 5000))));
+/// var ada = HobnobCore.open(HobnobSettings.of(secret, HobnobProtocol.bytes("my-chess/1")));
+/// ada.tell(new HobnobCommand.StartHosting(HobnobListeners.at(new InetSocketAddress("127.0.0.1", 5000))));
 /// show(ada.state().self().text()); // Ben needs this, for example as a QR code.
 ///
 /// // Ben connects to her, wherever the two are.
-/// ben.tell(new Command.Connect(new PeerId(textFromAda)));
-/// ben.watch(() -> show(ben.state().connectionTo(new PeerId(textFromAda))));
+/// ben.tell(new HobnobCommand.Connect(new HobnobPeerId(textFromAda)));
+/// ben.watch(() -> show(ben.state().connectionTo(new HobnobPeerId(textFromAda))));
 /// ```
 ///
 /// Every method may be called from any thread. A Hobnob that is closed stays closed.
@@ -33,7 +33,7 @@ public interface Hobnob extends AutoCloseable {
     /// A command that has nothing to do, such as disconnecting from a peer that is not connected,
     /// changes nothing. This is not a mistake: the state may have changed since the app read it.
     /// After [#close()], no command has anything to do.
-    void tell(Command command);
+    void tell(HobnobCommand command);
 
     /// Calls `whenChanged` after the state changed, until the [Subscription] is closed.
     ///
@@ -45,7 +45,7 @@ public interface Hobnob extends AutoCloseable {
 
     /// Ends every connection, and stops hosting.
     ///
-    /// When this returns, nobody reaches the app's [listeners][Listeners] through Hobnob any more, so
+    /// When this returns, nobody reaches the app's [listeners][HobnobListeners] through Hobnob any more, so
     /// their ports can be used for something else, and no program that Hobnob started is running.
     /// This may take a few seconds. What the app has just sent and its peer has not answered yet may be
     /// lost. Closing again does nothing.

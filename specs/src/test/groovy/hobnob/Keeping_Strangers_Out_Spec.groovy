@@ -1,16 +1,16 @@
 package hobnob
 
-import dev.hobnob.api.Connection
+import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
-import dev.hobnob.api.Identity
-import dev.hobnob.api.Listeners
-import dev.hobnob.api.LocalDoor
-import dev.hobnob.api.Network
-import dev.hobnob.api.Network.Obstacle
-import dev.hobnob.api.Patience
-import dev.hobnob.api.PeerId
-import dev.hobnob.api.Way
-import dev.hobnob.api.Protocol
+import dev.hobnob.api.HobnobPeerSecret
+import dev.hobnob.api.HobnobListeners
+import dev.hobnob.api.HobnobDoor
+import dev.hobnob.api.HobnobNetwork
+import dev.hobnob.api.HobnobNetwork.Obstacle
+import dev.hobnob.api.HobnobPatience
+import dev.hobnob.api.HobnobPeerId
+import dev.hobnob.api.HobnobWay
+import dev.hobnob.api.HobnobProtocol
 import spock.lang.Narrative
 import spock.lang.Rollup
 import spock.lang.Subject
@@ -28,7 +28,7 @@ does this always, on both ways, and there is nothing an app could forget to turn
 What Hobnob does not do is to decide who may be a guest: everybody who knows the peer id can connect. A host
 that wants to know who a guest is asks for a password or a token, over the connection.
 ''')
-@Subject([Hobnob, LocalDoor])
+@Subject([Hobnob, HobnobDoor])
 class Keeping_Strangers_Out_Spec extends HobnobSpecification {
 
     @Rollup
@@ -45,16 +45,16 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             the technology underneath, with the same keys.
         """
         given: 'a host, and an eavesdropper between it and everybody who looks for it on the notice board'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
             var eavesdropper = closedLater(new Eavesdropper())
             eavesdropper.getInBetween(noticeBoard, host.state().self())
 
         when: 'a guest connects on the #way way, says a sentence and hears the answer'
-            var guest = open(Identity.random(), CHESS, network(thisDevice), patience)
-            var connection = connect(guest, host.state().self()) as Connection.Connected
+            var guest = open(HobnobPeerSecret.random(), CHESS, network(thisDevice), patience)
+            var connection = connect(guest, host.state().self()) as HobnobConnection.Connected
             assert connection.way() == way
-            var socket = enter(connection.door() as LocalDoor.Bytes)
+            var socket = enter(connection.door() as HobnobDoor.Bytes)
             sayAndFinish(socket, 'the treasure is under the old oak')
             var answer = readAll(socket)
 
@@ -68,52 +68,52 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
 
         where:
             way      | network                                              | patience
-            Way.FAST | { Network it -> it }                                 | PATIENT
-            Way.SLOW | { Network it -> it.with(Obstacle.FAST_WAY_BLOCKED) } | SOON_ON_THE_SLOW_WAY
+            HobnobWay.FAST | { HobnobNetwork it -> it }                                 | PATIENT
+            HobnobWay.SLOW | { HobnobNetwork it -> it.with(Obstacle.FAST_WAY_BLOCKED) } | SOON_ON_THE_SLOW_WAY
     }
 
     def 'Somebody who answers in the place of the host is not taken for the host'() {
         reportInfo """
-            A `PeerId` is a public key, and only the host has the secret that belongs to it. When Ben connects to Ada's peer
+            A `HobnobPeerId` is a public key, and only the host has the secret that belongs to it. When Ben connects to Ada's peer
             id, whoever answers has to prove that they have the secret. Here Mallory has managed that
             Ada's note on the notice board leads to Mallory's own device. Ben's Hobnob does get an answer there, but not the
             proof, so it does not connect.
         """
-        given: 'Mallory hosts, under an identity of their own'
-            var mallory = open(Identity.random(), CHESS)
-            startHosting(mallory, Listeners.at(closedLater(TcpServer.shouting()).address))
+        given: 'Mallory hosts, under a peer id of their own'
+            var mallory = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(mallory, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
         and: 'the note of Mallory is on the notice board under the peer id of Ada too'
-            PeerId ada = Identity.random().peerId()
+            HobnobPeerId ada = HobnobPeerSecret.random().peerId()
             notesOf(mallory.state().self()).each { note ->
                 Files.copy(note, note.resolveSibling(note.fileName.toString().replace(mallory.state().self().text(), ada.text())))
             }
 
         when: 'Ben connects to the peer id of Ada'
-            var ben = open(Identity.random(), CHESS)
+            var ben = open(HobnobPeerSecret.random(), CHESS)
             var connection = connect(ben, ada)
 
         then: 'he is not connected to anybody'
-            connection instanceof Connection.Unreachable
+            connection instanceof HobnobConnection.Unreachable
     }
 
     def 'A guest that speaks another protocol is turned away'() {
         reportInfo """
             Two different apps, or two versions of one app that do not understand each other any more, should not talk by
-            accident. Both sides say which `Protocol` they speak, by its name, and a guest only gets in with the
+            accident. Both sides say which `HobnobProtocol` they speak, by its name, and a guest only gets in with the
             name that the host has.
 
-            There is one exception. With `Protocol.http`, nothing checks the name on the slow way. There the guest sends its requests to a web server that
+            There is one exception. With `HobnobProtocol.http`, nothing checks the name on the slow way. There the guest sends its requests to a web server that
             may not understand them.
         """
         given: 'a host that speaks version 2 of a protocol'
-            var host = open(Identity.random(), Protocol.bytes('chess/2'))
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
+            var host = open(HobnobPeerSecret.random(), HobnobProtocol.bytes('chess/2'))
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
 
         when: 'a guest that speaks version 1 connects'
-            var guest = open(Identity.random(), Protocol.bytes('chess/1'))
+            var guest = open(HobnobPeerSecret.random(), HobnobProtocol.bytes('chess/1'))
 
         then: 'it does not get in'
-            connect(guest, host.state().self()) instanceof Connection.Unreachable
+            connect(guest, host.state().self()) instanceof HobnobConnection.Unreachable
     }
 
     @Rollup
@@ -125,10 +125,10 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
         """
         given: 'a guest that is connected to a host'
             var server = closedLater(TcpServer.shouting())
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(server.address))
-            var guest = open(Identity.random(), CHESS)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
 
         when: 'another program opens a socket to the port, and begins with #what'
             var socket = closedLater(new Socket(door.address().address, door.address().port))
@@ -154,10 +154,10 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             many sockets and says nothing does not keep the app out. Hobnob closes such sockets after 5 seconds.
         """
         given: 'a guest that is connected to a host'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
-            var guest = open(Identity.random(), CHESS)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
 
         when: 'another program opens 40 sockets to the door and says nothing, and then the app opens one'
             40.times { closedLater(new Socket(door.address().address, door.address().port)) }
@@ -175,9 +175,9 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
         """
         given: 'a guest that is connected to a host'
             var server = closedLater(TcpServer.shouting())
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(server.address))
-            var door = (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(server.address))
+            var door = (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
 
         when: 'another program opens two sockets. On one it says nothing, and on the other a letter every 100 milliseconds'
             var sockets = (1..2).collect { closedLater(new Socket(door.address().address, door.address().port)) }
@@ -200,9 +200,9 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             includes those of the app itself, but only until the others are closed after 5 seconds.
         """
         given: 'a guest that is connected to a host'
-            var host = open(Identity.random(), CHESS)
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
-            var door = (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.shouting()).address))
+            var door = (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
 
         when: 'another program opens 100 sockets, and says nothing'
             var sockets = (1..100).collect {
@@ -227,11 +227,11 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             says nothing would keep all others out, if they could stay.
         """
         given: 'a host on the internet. A small stand-in takes the place of the program for the slow way, and of its network'
-            var ada = Identity.random()
+            var ada = HobnobPeerSecret.random()
             var program = closedLater(new StandInProgram(noticeBoard, ada.peerId()))
             var server = closedLater(TcpServer.shouting())
             var host = open(program.settingsFor(ada, CHESS))
-            startHosting(host, Listeners.at(server.address), [Way.SLOW])
+            startHosting(host, HobnobListeners.at(server.address), [HobnobWay.SLOW])
 
         when: 'somebody comes in through the network of the slow way 600 times, and says nothing'
             var wayIn = program.waysIn.first()
@@ -239,18 +239,18 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             strangers*.soTimeout = 25_000
             var start = System.nanoTime()
         and: 'a guest connects a moment later'
-            var guest = open(program.settingsFor(Identity.random(), CHESS).withPatience(new Patience(Duration.ofMillis(200), Duration.ofSeconds(1))))
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), CHESS).withPatience(new HobnobPatience(Duration.ofMillis(200), Duration.ofSeconds(1))))
             var early = connect(guest, ada.peerId())
 
         then: 'there is no room for it'
-            early instanceof Connection.Unreachable
+            early instanceof HobnobConnection.Unreachable
 
         and: 'all the others are sent away after about 15 seconds'
             strangers.every { readUntilItEnds(it) == '' }
             Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(20)
 
         and: 'then the guest gets in, and is the only one of whom the server of the host has heard'
-            connect(guest, ada.peerId()) instanceof Connection.Connected
+            connect(guest, ada.peerId()) instanceof HobnobConnection.Connected
             server.callers.size() == 1
     }
 
@@ -262,10 +262,10 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
         """
         given: 'a guest that is connected to a host with a web server'
             var recipes = closedLater(new WebServer('/soup': 'Boil the water first.'))
-            var host = open(Identity.random(), RECIPES)
-            startHosting(host, Listeners.at(recipes.address))
-            var guest = open(Identity.random(), RECIPES)
-            var base = ((connect(guest, host.state().self()) as Connection.Connected).door() as LocalDoor.Http).base()
+            var host = open(HobnobPeerSecret.random(), RECIPES)
+            startHosting(host, HobnobListeners.at(recipes.address))
+            var guest = open(HobnobPeerSecret.random(), RECIPES)
+            var base = ((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Http).base()
 
         when: 'another program asks the same port for #path'
             base.resolve(path).toURL().text
@@ -282,23 +282,23 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
     def 'Hobnob\'s secrets do not get into a log by accident'() {
         reportInfo """
             Programmers write values to a log when something goes wrong, and logs are passed on. So the text of a value leaves
-            out what is secret: the secret of an `Identity`, and the password of a `LocalDoor`.
+            out what is secret: the secret of an `HobnobPeerSecret`, and the password of a `HobnobDoor`.
         """
-        given: 'an identity, and the state of a guest that is connected'
-            var identity = Identity.random()
-            var host = open(Identity.random(), protocol)
-            startHosting(host, Listeners.at(closedLater(TcpServer.silent()).address))
-            var guest = open(identity, protocol)
-            var door = (connect(guest, host.state().self()) as Connection.Connected).door()
+        given: 'the secret of a peer, and the state of a guest that is connected'
+            var secret = HobnobPeerSecret.random()
+            var host = open(HobnobPeerSecret.random(), protocol)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.silent()).address))
+            var guest = open(secret, protocol)
+            var door = (connect(guest, host.state().self()) as HobnobConnection.Connected).door()
 
         when: 'an app writes both to its log'
-            var log = "$identity ${guest.state()}".toString()
+            var log = "$secret ${guest.state()}".toString()
 
-        then: 'the peer id is in there, but neither the secret of the identity nor the password of the door'
-            log.contains(identity.peerId().text())
-            !log.contains(identity.secret().encodeHex().toString())
-            !log.contains(Arrays.toString(identity.secret()))
-            !log.contains(door instanceof LocalDoor.Bytes ? door.password() : (door as LocalDoor.Http).base().path)
+        then: 'the peer id is in there, but neither the bytes of the secret nor the password of the door'
+            log.contains(secret.peerId().text())
+            !log.contains(secret.bytes().encodeHex().toString())
+            !log.contains(Arrays.toString(secret.bytes()))
+            !log.contains(door instanceof HobnobDoor.Bytes ? door.password() : (door as HobnobDoor.Http).base().path)
 
         where:
             protocol << [CHESS, RECIPES]
@@ -312,7 +312,7 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
         catch (IOException ended) { return true }
     }
 
-    private List<java.nio.file.Path> notesOf(PeerId peer) {
+    private List<java.nio.file.Path> notesOf(HobnobPeerId peer) {
         Files.list(noticeBoard).withCloseable { files -> files.filter { it.fileName.toString().startsWith(peer.text()) }.toList() }
     }
 }
