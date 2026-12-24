@@ -17,6 +17,8 @@ import spock.lang.Rollup
 import spock.lang.Subject
 import spock.lang.Title
 
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -81,8 +83,8 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
             var guest = open(program.settingsFor(HobnobPeerSecret.random(), HobnobProtocol.bytes('chess/1')))
             var connection = connect(guest, ada.peerId()) as HobnobConnection.Unreachable
 
-        then: 'it does not get in, and the server of the host has not heard of it'
-            connection.slowWay().kind() == HobnobTrouble.Kind.FAILED
+        then: 'it does not get in, its app learns why, and the server of the host has not heard of it'
+            connection.slowWay().kind() == HobnobTrouble.Kind.OTHER_PROTOCOL
             server.callers.empty
     }
 
@@ -172,6 +174,61 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
             talk(after.door()) == 'HELLO'
     }
 
+    @Rollup
+    def 'When the host leaves, the guest finds out as soon as its app needs the host, such as #when'() {
+        reportInfo """
+            On the fast way, Hobnob notices by itself when the host is gone. The program for the slow way does not tell. So the connection may look
+            fine for as long as nobody uses it. But when a socket is cut off, or a new one does not get to the host, Hobnob looks whether the
+            host is still there, and says `Lost` when it is not.
+        """
+        given: 'a guest that is connected on the slow way, and whose app has a socket open'
+            var host = open(program.settingsFor(ada, protocol))
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.silent()).address), [HobnobWay.SLOW])
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), protocol))
+            var door = (connect(guest, ada.peerId()) as HobnobConnection.Connected).door()
+            use(this, door)
+
+        when: 'the host is closed'
+            host.close()
+        and: 'the app does what it does'
+            then(door)
+
+        then: 'the connection is lost'
+            soon.within(40) { assert guest.state().connectionTo(ada.peerId()).get() == new HobnobConnection.Lost() }
+
+        where:
+            when                          | protocol | use                                    | then
+            'to go on with an old socket' | CHESS    | { s, d -> s.say(s.enter(d), 'hello') } | { d -> }
+            'to open a new socket'        | RECIPES  | { s, d -> }                            | { d -> say(new Socket(d.base().host, d.base().port), "GET ${d.base().path}soup HTTP/1.1\r\n\r\n") }
+    }
+
+    def 'When the app of the host breaks off a socket, the guest stays connected'() {
+        reportInfo """
+            A server that crashes, or that has had enough of a guest, cuts off a socket too. Hobnob looks for the host then, and finds it.
+        """
+        given: 'a host whose server breaks off each socket on which somebody says something, and does so on none that stays silent'
+            var server = closedLater(new TcpServer({ Socket socket ->
+                if (socket.inputStream.read() >= 0) socket.setSoLinger(true, 0)
+            }))
+            var host = open(program.settingsFor(ada, CHESS))
+            startHosting(host, HobnobListeners.at(server.address), [HobnobWay.SLOW])
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), CHESS))
+            var connection = connect(guest, ada.peerId()) as HobnobConnection.Connected
+
+        when: 'the app of the guest is cut off three times'
+            var ends = (1..3).collect {
+                var socket = enter(connection.door() as HobnobDoor.Bytes)
+                say(socket, 'hello')
+                readUntilItEnds(socket)
+            }
+        and: 'Hobnob has had time to look for the host'
+            Thread.sleep(1_000)
+
+        then: 'the connection is still the same one'
+            ends == ['', '', '']
+            guest.state().connectionTo(ada.peerId()).get() == connection
+    }
+
     def 'A guest that disconnects ends its sockets on the slow way too, and keeps the program for the next connection'() {
         reportInfo """
             Starting the program and finding a way through its network takes long, so Hobnob keeps the program running until it is closed. That must not
@@ -201,6 +258,30 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
             program.running()*.pid().toSet() == programs
     }
 
+    def 'What the program has written is gone when Hobnob is closed'() {
+        reportInfo """
+            Each time that Hobnob starts the program, it gives it a new directory for the lists that it loads, among the temporary files of the device. That is
+            some megabytes. An app that is started every day would fill the device if they stayed.
+        """
+        given: 'a host and a guest that are connected on the slow way, each with its program'
+            var host = open(program.settingsFor(ada, CHESS))
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.silent()).address), [HobnobWay.SLOW])
+            var guest = open(program.settingsFor(HobnobPeerSecret.random(), CHESS))
+            connect(guest, ada.peerId())
+        and: 'the directories that these programs were given'
+            var directories = program.running().collect {
+                var arguments = it.info().arguments().get().toList()
+                Path.of(arguments[arguments.indexOf('--DataDirectory') + 1])
+            }
+            assert directories.size() == 2 && directories.every { Files.isDirectory(it) }
+
+        when: 'both are closed'
+            [host, guest]*.close()
+
+        then: 'the directories are gone'
+            directories.every { Files.notExists(it) }
+    }
+
     def 'A guest with a silent socket on the slow way is closed as quickly as any other'() {
         reportInfo """
             A chat keeps a socket open on which mostly nothing happens. When the person closes the app, they do not want to wait
@@ -226,7 +307,8 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
     def 'Somebody who finds the host on the slow way without being a Hobnob does not get to its server, saying #what'() {
         reportInfo """
             Everybody who knows the peer id of a host can send it something on the slow way, with any program. The host's server should not have
-            to deal with that. Hobnob brings only those there who begin with the name of the protocol.
+            to deal with that. Hobnob brings only those there who begin with the name of the protocol. It tells all others that it speaks another one, but not
+            which.
         """
         given: 'a host'
             var server = closedLater(TcpServer.shouting())
@@ -239,15 +321,15 @@ class Connecting_On_The_Slow_Way_Spec extends HobnobSpecification {
             stranger.soTimeout = 10_000
             say(stranger, words)
 
-        then: 'nobody answers, and the server of the host has not heard of it'
-            readUntilItEnds(stranger) == ''
+        then: 'it is sent away, and the server of the host has not heard of it'
+            readUntilItEnds(stranger) == answer
             server.callers.empty
 
         where:
-            what                    | words
-            'a web request'         | 'GET / HTTP/1.1\r\nHost: ada\r\n\r\n'
-            'another protocol'      | 'chess/2\n'
-            'a line without an end' | 'x' * 10_000
+            what                    | words                       || answer
+            'a web request'         | 'GET / HTTP/1.1\r\n'        || 'another protocol\n'
+            'another protocol'      | 'chess/2\n'                 || 'another protocol\n'
+            'a line without an end' | 'x' * 10_000                || ''
     }
 
     /** Says hello through `door`, or asks for the page `hello`, and gives the answer. */

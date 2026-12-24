@@ -16,7 +16,8 @@ final class GuestPlaces {
     private static final int PLACES = 16;
     /// More than the 16 that a guest's door lets through, as the end of one may arrive after the beginning of the next.
     private static final int STREAMS_OF_ONE_GUEST = 32;
-    /// How long a guest may be silent that never got as far as the app's listener.
+    /// How long a guest may be silent to whom the app's listener has never said anything. To say something to the
+    /// listener proves nothing, as anybody can do that.
     private static final Duration PATIENCE_WITH_STRANGERS = Duration.ofSeconds(30);
     private static final Duration PATIENCE_WITH_OTHERS = Duration.ofMinutes(10);
 
@@ -62,7 +63,8 @@ final class GuestPlaces {
             }
         }
 
-        void reachesListener() {
+        /// The app's listener said something to the guest.
+        void isAnswered() {
             synchronized (GuestPlaces.this) {
                 isStranger = false;
             }

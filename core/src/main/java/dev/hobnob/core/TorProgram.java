@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -39,13 +40,17 @@ record TorProgram(Optional<Path> executable, boolean isOnline) {
         Task(String socksPort) { this.socksPort = socksPort; }
     }
 
+    /// Whether the app has one, for all that it says.
+    boolean isThere() { return executable.isPresent(); }
+
     /// The program, as a path that can be started.
     ///
     /// @throws TorProblem when there is none
     Path requireExecutable() throws TorProblem {
         Path program = executable.orElseThrow(() -> unavailable("there is no program for it"));
-        if (!program.isAbsolute() || !Files.isRegularFile(program) || !Files.isExecutable(program))
-            throw unavailable("Tor requires an absolute path to a trusted executable");
+        if (!program.isAbsolute()) throw unavailable("the path of the Tor program has to be an absolute one: " + program);
+        if (!Files.isRegularFile(program)) throw unavailable("there is no Tor program at " + program);
+        if (!Files.isExecutable(program)) throw unavailable("the Tor program is not executable: " + program);
         return program;
     }
 
@@ -128,11 +133,81 @@ record TorProgram(Optional<Path> executable, boolean isOnline) {
         }
     }
 
-    /// A program that runs, and takes commands from `control`.
-    record Running(Process process, TorControl control, Path directory) implements AutoCloseable {
+    /// A program that runs, and takes commands.
+    static final class Running implements AutoCloseable {
+
+        private static final Duration PAUSE_BETWEEN_CHECKS = Duration.ofSeconds(1);
+        private static final Duration TIME_TO_ANSWER = Duration.ofSeconds(5);
+        /// How long the first program may go without any progress.
+        static final Duration PATIENCE_WITHOUT_PROGRESS = Duration.ofSeconds(30);
+        private static final Duration MOST_PATIENCE = Duration.ofMinutes(5);
+
+        private final Process process;
+        private final TorControl control;
+        private final Path directory;
+        private final CompletableFuture<Long> connectedAt = new CompletableFuture<>();
+        private volatile boolean isStuck = false;
+
+        private Running(Process process, TorControl control, Path directory) {
+            this.process = process;
+            this.control = control;
+            this.directory = directory;
+        }
+
+        Process process() { return process; }
+
+        TorControl control() { return control; }
+
+        /// Ends the program when it stops getting anywhere before it is connected. This waits until it is connected or has ended.
+        ///
+        /// Tor picks the relays through which it gets into its network at random, and stays with them. Once in a while it
+        /// picks some that do not answer, and then waits for minutes, while a new one that picks others needs only some
+        /// seconds. In a slow network it takes long too, but goes on step by step, and starting again would only make that longer.
+        ///
+        /// @param patience how long it may go without any progress
+        void endWhenStuck(Duration patience) {
+            try {
+                int before = -1;
+                long since = System.nanoTime();
+                while (!process.waitFor(PAUSE_BETWEEN_CHECKS)) {
+                    int now = control.progress(TorDeadline.in(TIME_TO_ANSWER, "Tor control reply timed out"));
+                    if (now == 100) {
+                        connectedAt.complete(System.nanoTime());
+                        return;
+                    }
+                    if (now != before) since = System.nanoTime();
+                    before = now;
+                    if (System.nanoTime() - since >= patience.toNanos()) {
+                        isStuck = true;
+                        stop(process);
+                    }
+                }
+            } catch (InterruptedException closing) {
+                Thread.currentThread().interrupt();
+            } catch (IOException noAnswer) {
+                // Whoever uses the program finds that out too.
+            }
+        }
+
+        /// Whether the program has been connected to its network for at least `time`, as far as [#endWhenStuck] knows.
+        boolean isConnectedFor(Duration time) { return connectedAt.isDone() && System.nanoTime() - connectedAt.join() >= time.toNanos(); }
+
+        /// How long the program after one that had `patience` may go without any progress. In a very slow network even a single step may take
+        /// longer than the first one had time for.
+        static Duration moreThan(Duration patience) {
+            Duration more = patience.multipliedBy(2);
+            return more.compareTo(MOST_PATIENCE) < 0 ? more : MOST_PATIENCE;
+        }
+
+        /// Whether the program was ended by [#endWhenStuck].
+        boolean isStuck() { return isStuck; }
 
         void requireAlive() throws TorProblem {
-            if (!process.isAlive()) throw TorProblem.failed("Tor daemon exited");
+            if (!process.isAlive()) throw whyItEnded();
+        }
+
+        TorProblem whyItEnded() {
+            return isStuck ? TorProblem.timedOut("Tor is not connected to its network") : TorProblem.failed("Tor daemon exited");
         }
 
         @Override public void close() {

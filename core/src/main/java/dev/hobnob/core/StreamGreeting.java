@@ -16,6 +16,9 @@ import java.nio.charset.StandardCharsets;
 /// the request, as they always did in Natter and oillamp.
 final class StreamGreeting {
 
+    /// No protocol has this name, as there is a space in it.
+    private static final String ANOTHER_PROTOCOL = "another protocol";
+
     private StreamGreeting() {}
 
     /// Begins `stream` as the guest, and gives what comes after the greeting. The answer of the host is read together with the first bytes
@@ -25,7 +28,7 @@ final class StreamGreeting {
             case HTTP -> stream;
             case BYTES -> {
                 try {
-                    say(protocol, stream);
+                    say(protocol.name(), stream);
                 } catch (IOException broken) {
                     stream.close();
                     throw broken;
@@ -35,24 +38,29 @@ final class StreamGreeting {
         };
     }
 
-    /// Waits for the greeting of a guest, answers it, and gives what comes after it.
+    /// Waits for the greeting of a guest, answers it, and gives what comes after it. A guest that speaks another protocol is told so.
     static DuplexStream answer(HobnobProtocol protocol, DuplexStream stream) throws IOException {
         return switch (protocol.traffic()) {
             case HTTP -> stream;
             case BYTES -> {
-                expect(protocol, stream);
-                say(protocol, stream);
+                try {
+                    expect(protocol, stream);
+                } catch (OtherProtocol other) {
+                    say(ANOTHER_PROTOCOL, stream);
+                    throw other;
+                }
+                say(protocol.name(), stream);
                 yield new FramedStream(stream);
             }
         };
     }
 
-    private static void say(HobnobProtocol protocol, DuplexStream stream) throws IOException {
-        stream.output().write((protocol.name() + "\n").getBytes(StandardCharsets.US_ASCII));
+    private static void say(String line, DuplexStream stream) throws IOException {
+        stream.output().write((line + "\n").getBytes(StandardCharsets.US_ASCII));
     }
 
     private static void expect(HobnobProtocol protocol, DuplexStream stream) throws IOException {
-        if (!FirstLine.read(stream.input()).equals(protocol.name())) throw new IOException("the other side speaks another protocol");
+        if (!FirstLine.read(stream.input()).equals(protocol.name())) throw new OtherProtocol();
     }
 
     /// Reads the host's part of the greeting before anything else that comes from it.

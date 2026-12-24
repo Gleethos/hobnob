@@ -12,6 +12,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -23,6 +24,8 @@ final class Door implements AutoCloseable {
 
     private static final int STRANGERS = 64;
     private static final Duration TIME_FOR_PASSWORD = Duration.ofSeconds(5);
+    private static final Duration TIME_FOR_REST = Duration.ofSeconds(1);
+    private static final int MOST_BYTES_OF_REST = 64 * 1024;
 
     private final Link link;
     private final HobnobProtocol protocol;
@@ -91,6 +94,9 @@ final class Door implements AutoCloseable {
             try {
                 firstLine = FirstLine.read(socket, TIME_FOR_PASSWORD);
                 requirePassword(firstLine);
+            } catch (WrongPassword wrong) {
+                if (protocol.traffic() == HobnobProtocol.Traffic.HTTP) explain(socket);
+                throw wrong;
             } finally {
                 isNoStranger(socket);
             }
@@ -113,6 +119,22 @@ final class Door implements AutoCloseable {
             case HTTP -> password.requireInRequestLine(firstLine);
             case BYTES -> password.requireGreeting(firstLine);
         }
+    }
+
+    /// A browser that follows a link of the host such as `/soup` ends up here, and a person should be able to find out why.
+    private static void explain(Socket socket) throws IOException {
+        byte[] why = """
+                This address leads to another device, but only together with the first part of its path, which is missing here.
+                If a page of that device brought you here: its links have to be relative ones, such as "soup" instead of "/soup".
+                """.getBytes(StandardCharsets.UTF_8);
+        String head = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " + why.length + "\r\nConnection: close\r\n\r\n";
+        var output = socket.getOutputStream();
+        output.write(head.getBytes(StandardCharsets.US_ASCII));
+        output.write(why);
+        socket.shutdownOutput();
+        // Without reading the rest of the request, closing the socket could destroy the answer.
+        socket.setSoTimeout((int) TIME_FOR_REST.toMillis());
+        socket.getInputStream().skipNBytes(MOST_BYTES_OF_REST);
     }
 
     /// The host hears of a socket only now that the password was right.

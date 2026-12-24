@@ -9,7 +9,7 @@ import java.net.InetSocketAddress;
 /// on the fast way can the app tell its guests apart:
 ///
 /// - On the **fast way**, guests are recognizable: each one has a local address of its own, such as `127.1.0.7`, as the
-///   remote address of all its sockets, and gets the same one when it comes again. The app can hold one back that guesses
+///   remote address of all its sockets, and gets the same one when it comes again, until the host's Hobnob is closed. The app can hold one back that guesses
 ///   passwords, without holding back the others.
 /// - On the **slow way**, guests are anonymous: all of them come from `127.0.0.1`. What one of them does
 ///   wrong, any of them may have done.

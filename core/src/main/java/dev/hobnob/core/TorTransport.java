@@ -12,6 +12,11 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
@@ -20,6 +25,8 @@ import java.util.function.Consumer;
 /// through many networks that block the fast way, at the price of time.
 final class TorTransport implements Transport {
 
+    private static final Duration TIME_TO_ANSWER = Duration.ofSeconds(2);
+
     private final HobnobPeerSecret secret;
     private final HobnobProtocol protocol;
     private final TorProgram program;
@@ -27,6 +34,7 @@ final class TorTransport implements Transport {
     private final Background background;
     private final ReentrantLock lock = new ReentrantLock();
     private @Nullable Connector connector; // Guarded by the lock.
+    private Duration patienceWithProgram = TorProgram.Running.PATIENCE_WITHOUT_PROGRESS; // Guarded by the lock.
     private boolean closed; // Guarded by the lock.
 
     TorTransport(HobnobPeerSecret secret, HobnobProtocol protocol, TorProgram program, Duration patience, Background background) {
@@ -37,14 +45,47 @@ final class TorTransport implements Transport {
         this.background = background;
     }
 
-    /// A program that runs to take connections to hosts, at `socksPort`. All of them share it.
-    private record Connector(TorProgram.Running tor, int socksPort) {}
+    /// A program that runs to take connections to hosts. All of them share it.
+    ///
+    /// @param known the hosts that it has looked for already
+    private record Connector(TorProgram.Running tor, TorDial dial, Set<OnionAddress> known) {
+
+        /// Has the program look for a host that it knows afresh. By itself, it would go on for minutes to look where the host was before, and not
+        /// find one that has started again since.
+        void prepareFor(OnionAddress host) {
+            if (!known.add(host)) lookAfresh();
+        }
+
+        void lookAfresh() {
+            try {
+                tor.control().forgetHosts(TorDeadline.in(TIME_TO_ANSWER, "Tor did not take a command in time"));
+            } catch (IOException ending) {
+                // The program does not take commands any more, so it is about to end, which others notice.
+            } catch (InterruptedException givenUp) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @Override public boolean isAvailable() { return program.isThere(); }
 
     @Override public Link reach(HobnobPeerId host) throws CannotReach, InterruptedException {
         try {
-            var link = new TorLink(runningConnector(), OnionAddress.of(host));
-            link.reachHost();
-            return link;
+            Connector running = runningConnector();
+            var deadline = TorDeadline.in(patience, "Tor SOCKS dial timed out");
+            while (true) {
+                try {
+                    running.prepareFor(OnionAddress.of(host));
+                    var link = new TorLink(running, OnionAddress.of(host));
+                    link.reachHost(deadline);
+                    return link;
+                } catch (OtherProtocol other) {
+                    throw new CannotReach(HobnobTrouble.Kind.OTHER_PROTOCOL, TorProblem.reason(other));
+                } catch (IOException failed) {
+                    if (!running.tor.isStuck()) throw failed;
+                }
+                running = runningConnector();
+            }
         } catch (TorProblem problem) {
             throw new CannotReach(problem.trouble().kind(), problem.trouble().details());
         } catch (IOException | RuntimeException failed) {
@@ -62,7 +103,11 @@ final class TorTransport implements Transport {
             connector = null;
             TorProgram.Running tor = program.start(TorProgram.Task.CONNECT);
             try {
-                connector = new Connector(tor, tor.control().socksPort(TorDeadline.in(Duration.ofSeconds(2), "Tor startup timed out")));
+                int socksPort = tor.control().socksPort(TorDeadline.in(TIME_TO_ANSWER, "Tor startup timed out"));
+                connector = new Connector(tor, new TorDial(tor, socksPort, background), ConcurrentHashMap.newKeySet());
+                Duration patienceWithThisOne = patienceWithProgram;
+                background.start("tor-watch", () -> tor.endWhenStuck(patienceWithThisOne));
+                patienceWithProgram = TorProgram.Running.moreThan(patienceWithProgram);
                 return connector;
             } catch (IOException | InterruptedException failed) {
                 tor.close();
@@ -96,18 +141,48 @@ final class TorTransport implements Transport {
         private final Connector connector;
         private final OnionAddress host;
         private @Nullable Unused unused; // Guarded by this.
+        private final CompletableFuture<Void> hostIsGone = new CompletableFuture<>();
+        private final AtomicBoolean isLooking = new AtomicBoolean();
+        private volatile int route = TorSocks.USUAL_ROUTE;
         private volatile boolean closed;
 
         /// The stream that showed that the host is there, until the app needs one.
-        private record Unused(DuplexStream stream, long sinceNanos) {}
+        private record Unused(Socket socket, DuplexStream stream, long sinceNanos) {
+
+            boolean isGoodFor(HobnobProtocol protocol) {
+                return System.nanoTime() - sinceNanos < KEEPS.toNanos() && switch (protocol.traffic()) {
+                    // The host's app may have said something already.
+                    case BYTES -> true;
+                    case HTTP -> isSilent();
+                };
+            }
+
+            /// A web server says nothing before it is asked. When something can be read, this is the end.
+            private boolean isSilent() {
+                try {
+                    socket.setSoTimeout(1);
+                    socket.getInputStream().read();
+                    return false;
+                } catch (SocketTimeoutException silent) {
+                    return true;
+                } catch (IOException broken) {
+                    return false;
+                } finally {
+                    try {
+                        socket.setSoTimeout(0);
+                    } catch (IOException broken) {
+                        // Whoever uses it finds out.
+                    }
+                }
+            }
+        }
 
         TorLink(Connector connector, OnionAddress host) {
             this.connector = connector;
             this.host = host;
         }
 
-        synchronized void reachHost() throws IOException, InterruptedException {
-            var deadline = TorDeadline.in(patience, "Tor SOCKS dial timed out");
+        synchronized void reachHost(TorDeadline deadline) throws IOException, InterruptedException {
             Socket socket = connect(deadline);
             try {
                 DuplexStream stream = StreamGreeting.begin(protocol, DuplexStream.of(socket));
@@ -115,7 +190,7 @@ final class TorTransport implements Transport {
                 // This reads the host's answer to the greeting, if the protocol has one.
                 stream.input();
                 socket.setSoTimeout(0);
-                unused = new Unused(stream, System.nanoTime());
+                unused = new Unused(socket, stream, System.nanoTime());
             } catch (SocketTimeoutException late) {
                 socket.close();
                 throw TorProblem.timedOut("the host did not answer the greeting in time");
@@ -129,10 +204,38 @@ final class TorTransport implements Transport {
 
         @Override public DuplexStream open() throws IOException, InterruptedException {
             Unused first = takeUnused();
-            if (first != null && System.nanoTime() - first.sinceNanos < KEEPS.toNanos()) return first.stream;
+            if (first != null && first.isGoodFor(protocol)) return watched(first.stream);
             if (first != null) first.stream.close();
-            return StreamGreeting.begin(protocol, DuplexStream.of(connect(TorDeadline.in(patience, "Tor SOCKS dial timed out"))));
+            return watched(StreamGreeting.begin(protocol, DuplexStream.of(connectAgain())));
         }
+
+        /// The host was there before. When there is no way to it any more, the connection is lost.
+        private Socket connectAgain() throws IOException, InterruptedException {
+            try {
+                return connect(TorDeadline.in(patience, "Tor SOCKS dial timed out"));
+            } catch (IOException gone) {
+                hostIsGone.complete(null);
+                throw gone;
+            }
+        }
+
+        /// A stream was cut off. That may have been the host's app, or the host is gone, which Tor does not tell.
+        private void lookForHost() {
+            if (closed || !isLooking.compareAndSet(false, true)) return;
+            background.start("tor-look", () -> {
+                try {
+                    Closing.quietly(connectAgain());
+                } catch (IOException gone) {
+                    // The connection is lost now.
+                } catch (InterruptedException closing) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    isLooking.set(false);
+                }
+            });
+        }
+
+        private DuplexStream watched(DuplexStream stream) { return new WatchedStream(stream, this::lookForHost); }
 
         private synchronized @Nullable Unused takeUnused() {
             Unused taken = unused;
@@ -143,11 +246,19 @@ final class TorTransport implements Transport {
         private Socket connect(TorDeadline deadline) throws IOException, InterruptedException {
             if (closed) throw new IOException("the connection was closed");
             connector.tor.requireAlive();
-            return TorSocks.connect(connector.socksPort, host, deadline);
+            TorDial.Arrival arrival = connector.dial.reach(host, route, connector::lookAfresh, deadline);
+            route = arrival.route();
+            return arrival.socket();
         }
 
-        /// Tor does not tell whether the host is still there, only when the program itself ends.
-        @Override public void awaitEnd() throws InterruptedException { connector.tor.process().waitFor(); }
+        /// Tor does not tell whether the host is still there. So this ends with the program, or when somebody needed the host and did not find it.
+        @Override public void awaitEnd() throws InterruptedException {
+            try {
+                CompletableFuture.anyOf(connector.tor.process().onExit(), hostIsGone).get();
+            } catch (ExecutionException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+        }
 
         @Override public void close() {
             closed = true;

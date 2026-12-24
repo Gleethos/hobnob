@@ -111,11 +111,12 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
             readAll(socket) == requests('/')
     }
 
-    def 'The host does not learn the password of the door from the page that a browser came from'() {
+    @Rollup
+    def 'The host does not learn the password of the door from where a browser came from, such as #referer'() {
         reportInfo """
             When somebody clicks on a link, a browser tells the web server in the header `Referer` on which page the link was. The address of that page
             has the password of the door in it, and web servers like to write this header into their logs. So Hobnob takes the
-            password out there too.
+            password out of all headers, wherever it is.
         """
         given: 'a host with a server that sends back what it got, once the guest has finished'
             var mirror = closedLater(new TcpServer({ Socket socket -> socket.outputStream.write(socket.inputStream.readAllBytes()) }))
@@ -127,11 +128,20 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
             var socket = closedLater(new Socket(door.host, door.port))
             socket.soTimeout = 10_000
 
-        when: 'a browser on the page `/soup` asks for `/cake`'
-            sayAndFinish(socket, "GET ${door.path}cake HTTP/1.1\r\nHost: ${door.authority}\r\nReferer: ${door}soup\r\n\r\n")
+        when: 'a browser that comes from there asks for `/cake`'
+            var password = door.path.replace('/', '')
+            sayAndFinish(socket, "GET ${door.path}cake HTTP/1.1\r\nHost: door\r\nReferer: ${referer.replace('PASSWORD', password)}\r\n\r\n")
 
-        then: 'the server sees both pages, but not the password'
-            readAll(socket) == "GET /cake HTTP/1.1\r\nHost: ${door.authority}\r\nReferer: http://${door.authority}/soup\r\n\r\n"
+        then: 'the server sees where it came from, but not the password'
+            readAll(socket) == "GET /cake HTTP/1.1\r\nHost: door\r\nReferer: $seen\r\n\r\n"
+
+        where:
+            referer                         || seen
+            'http://door/PASSWORD/soup'     || 'http://door/soup'
+            'http://door/PASSWORD/'         || 'http://door/'
+            'http://door/PASSWORD'          || 'http://door/'
+            'http://door/PASSWORD?salt=yes' || 'http://door/?salt=yes'
+            'http://other/?from=PASSWORD'   || 'http://other/?from='
     }
 
     @Rollup
@@ -196,6 +206,38 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
             'no method'                            | { " ${it}cake HTTP/1.1\r\n\r\n" }
             'a header of more than a megabyte'     | { "GET ${it}cake HTTP/1.1\r\nCookie: ${'x' * 1_100_000}\r\n\r\n" }
             'headers without an end'               | { "GET ${it}cake HTTP/1.1\r\n" + "Cookie: ${'x' * 1_000}\r\n" * 1_100 }
+    }
+
+    @Rollup
+    def 'The host never hears of a request that says two things about its length: #what'() {
+        reportInfo """
+            Two programs that disagree about where a request ends can be tricked: what one of them takes for the end of the first request is for the other
+            the beginning of a second one, which nobody has checked. This is known as "request smuggling". So Hobnob does not leave it to the web server to find that out.
+        """
+        given: 'a host with a server that writes down every byte'
+            var heard = new ByteArrayOutputStream()
+            var server = closedLater(new TcpServer({ Socket guest -> guest.inputStream.transferTo(heard) }))
+            var host = open(HobnobPeerSecret.random(), RECIPES)
+            startHosting(host, HobnobListeners.at(server.address))
+        and: 'an app with a socket to the port of its door'
+            var door = ((connect(open(HobnobPeerSecret.random(), RECIPES), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Http).base()
+            var socket = closedLater(new Socket(door.host, door.port))
+            socket.soTimeout = 10_000
+
+        when: 'it sends such a request'
+            say(socket, "POST ${door.path}cake HTTP/1.1\r\nHost: door\r\n" + headers + '\r\n0\r\n\r\n')
+            readUntilItEnds(socket)
+
+        then: 'the socket is over, and the server has heard nothing'
+            heard.size() == 0
+
+        where:
+            what                                          | headers
+            'two lengths'                                 | 'Content-Length: 5\r\nContent-Length: 0\r\n'
+            'a length, and then chunks'                   | 'Content-Length: 5\r\nTransfer-Encoding: chunked\r\n'
+            'chunks, and then a length'                   | 'Transfer-Encoding: chunked\r\nContent-Length: 5\r\n'
+            'a coding that Hobnob does not know'          | 'Transfer-Encoding: gzip, chunked\r\n'
+            'a length in a header that goes on elsewhere' | 'X-Note: a\r\n Content-Length: 5\r\n'
     }
 
     def 'A client that finishes in the middle of a request gets no page for it'() {

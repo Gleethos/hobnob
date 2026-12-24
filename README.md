@@ -15,6 +15,8 @@ ada.tell(new HobnobCommand.StartHosting(HobnobListeners.at(new InetSocketAddress
 String forQrCode = ada.state().self().text(); // such as "lou2olijaglqtf7vtvvnnyf7sk5c5qswoeaih2mc3yvfpeqbadaq"
 ```
 
+After some seconds, others can find her. Ben may be anywhere:
+
 ```java
 // Ben's app reads the QR code, and connects:
 var ben = HobnobCore.open(HobnobSettings.of(HobnobPeerSecret.random(), HobnobProtocol.bytes("my-chess/1")));
@@ -38,7 +40,7 @@ Hobnob is for those. A device makes itself a peer id, shows it to a friend, and 
 The ideas behind it:
 
 - **It should just connect.** When the network blocks the fast way, Hobnob takes a slow one that was made to get
-  through. An app has no switch for that, and needs none.
+  through. The app brings a program along for that, and does nothing else about it.
 - **Nothing to get wrong.** Encryption cannot be turned off or forgotten. A guest reaches the peer it asked for, or nobody.
 - **It stays out of the way.** The apps speak through ordinary sockets, with any protocol and any library. Nothing in the
   API says which technology carries them, so that can change without changing an app.
@@ -47,13 +49,20 @@ The ideas behind it:
 
 ## How to use it
 
-Hobnob needs Java 25 or later. It is not in Maven Central yet. `./gradlew publishToMavenLocal` puts it into the repository on your
-own computer, and then a project can use it with Gradle:
+Hobnob runs on Java 25 or later. It is not in Maven Central yet, so you build it yourself, for which you need a JDK 27. `./gradlew publishToMavenLocal`
+puts it into the repository on your own computer, and then a project can use it with Gradle:
 
 ```kotlin
 repositories { mavenLocal(); mavenCentral() }
 dependencies { implementation("dev.hobnob:hobnob-core:0.1.0") }
 ```
+
+It brings about 30 MB of libraries along. Java prints warnings when it starts, unless you run it with `--enable-native-access=ALL-UNNAMED`, and your
+project has an implementation of [SLF4J](https://www.slf4j.org), such as `slf4j-nop`.
+
+Everything that an app uses is in the package `dev.hobnob.api`, but for `dev.hobnob.core.HobnobCore`, where it begins. There are a few words with one meaning each,
+such as *listener*, for the server socket of the host's app, and *door*, for the address that a guest's app gets. The
+[description of the package](api/src/main/java/dev/hobnob/api/package-info.java) explains them all.
 
 ### One interface
 
@@ -61,8 +70,27 @@ dependencies { implementation("dev.hobnob:hobnob-core:0.1.0") }
 |------------------------------|-----------------------------------------------------------------------------------|
 | `tell(command)`              | `StartHosting`, `StopHosting`, `Connect` or `Disconnect`. It does not wait.        |
 | `state()`                    | says everything there is to know now, as one value                                 |
-| `watch(whenChanged)`         | calls you when there is something new in the state                                 |
+| `watch(whenChanged)`         | calls you when there is something new in the state, from then on                    |
 | `close()`                    | ends all of it, and leaves nothing behind                                          |
+
+It works in the background, and does not keep your program running. A host whose `main` returns is gone.
+
+### Being a host
+
+The state says for each of the two ways whether others can get in. It takes some seconds until they can, so an app shows its QR code when one of them is
+ready:
+
+```java
+static String describe(HobnobHosting hosting) {
+    return switch (hosting) {
+        case HobnobHosting.Off _ -> "Nobody can connect to you.";
+        case HobnobHosting.On(var _, HobnobReadiness.Ready _, var _) -> "Your friends can connect to you.";
+        case HobnobHosting.On(var _, var _, HobnobReadiness.Ready _) -> "Your friends can connect to you, but slowly.";
+        case HobnobHosting.On(var _, HobnobReadiness.TryingAgain _, var _) -> "Are you offline? Trying again...";
+        case HobnobHosting.On _ -> "One moment...";
+    };
+}
+```
 
 ### Being a guest
 
@@ -82,23 +110,28 @@ static String describe(HobnobConnection connection) {
 ```
 
 ```java
-ben.watch(() -> ben.state().connectionTo(host).ifPresent(connection -> show(describe(connection))));
+ben.watch(() -> ben.state().connectionTo(host).ifPresent(connection -> show(describe(connection)))); // First watch,
+ben.tell(new HobnobCommand.Connect(host));                                                           // then connect.
 ```
 
-Once it is connected, there is a `HobnobDoor`, and the app opens as many sockets to it as it likes:
+Once it is connected, there is a `HobnobDoor`. With `HobnobProtocol.bytes`, it is a `HobnobDoor.Bytes`. The app can have 16 sockets to it open at a time, and a further one waits
+for its turn:
 
 ```java
 static Socket enter(HobnobDoor.Bytes door) throws IOException {
     var socket = new Socket(door.address().getAddress(), door.address().getPort());
-    socket.getOutputStream().write(door.greeting()); // Other programs on this device do not know it.
+    socket.getOutputStream().write(door.greeting()); // A password that keeps out other programs on this device.
     return socket;                                   // From here on, this is a socket to the host's app.
 }
 ```
 
+When the host leaves, its sockets end, and the state says `Lost`. On the slow way, Hobnob only notices that when the app uses the door, and may need most of
+a minute to be sure. So while nothing is said, the connection may look fine, although nobody is there any more.
+
 ### Speaking HTTP
 
 If the host has a web server, choose `HobnobProtocol.http("my-recipes/1")` on both sides. The door is then a web address for the HTTP client
-that you use anyway. WebSocket works too.
+that you use anyway. WebSocket works too. Links and redirects of the host have to be relative, such as `soup` instead of `/soup`, as the door's address has a path of its own.
 
 ```java
 static HttpRequest soup(HobnobDoor.Http door) { return HttpRequest.newBuilder(door.base().resolve("soup")).build(); }
@@ -121,7 +154,7 @@ HobnobSettings.of(secret, protocol).withSlowWayProgram(Path.of("/opt/my-chess/sl
 ### Trying it out without the internet
 
 Both peers can live in a small world on one device, also with obstacles in it. This is how Hobnob's own specifications
-work, and yours can, too:
+work, and yours can, too. The slow way is only played there: it is faster than the real one, and notices sooner when a host has left.
 
 ```java
 var world = HobnobNetwork.onThisDevice(directory);
@@ -137,7 +170,7 @@ The text that Ada shows is her **peer id**, a public key. It is an address and a
 have the secret key that belongs to it, so nobody can pretend to be Ada.
 
 Hobnob first tries the **fast way**, which leads straight from device to device when the networks allow it, and through a relay that cannot read
-anything when they do not. Behind it is [Iroh](https://www.iroh.computer). If there is no answer within three seconds, it tries the
+anything when they do not. Behind it is [Iroh](https://www.iroh.computer). If there is no answer within a few seconds, it tries the
 **slow way**, which gets through many networks that block the fast one, but takes its time. Behind that is [Tor](https://www.torproject.org).
 
 You need no server of your own, but Hobnob does need the internet, and the public servers of these two projects, which
@@ -159,19 +192,31 @@ More about this, about what an attacker can and cannot do, and about the limits 
 Hobnob's tests are written to be read. Each one tells what somebody wants to do, why, and what happens, and all of them use Hobnob
 as an app does. `./gradlew test` runs them and makes a report, in `specs/build/spock-reports/index.html`. A good order to read them:
 
+**How it feels to use it**
+
 1. [Connecting two devices](specs/src/test/groovy/hobnob/Connecting_Two_Devices_Spec.groovy)
 2. [Falling back to the slow way](specs/src/test/groovy/hobnob/Falling_Back_To_The_Slow_Way_Spec.groovy)
 3. [Hosting guests](specs/src/test/groovy/hobnob/Hosting_Guests_Spec.groovy)
 4. [Following the state](specs/src/test/groovy/hobnob/Following_The_State_Spec.groovy)
 5. [Ending a connection, and losing one](specs/src/test/groovy/hobnob/Ending_A_Connection_Spec.groovy)
-6. [Staying connected in silence](specs/src/test/groovy/hobnob/Staying_Connected_In_Silence_Spec.groovy)
-7. [Being the same peer again](specs/src/test/groovy/hobnob/Being_The_Same_Peer_Again_Spec.groovy)
-8. [Keeping strangers out](specs/src/test/groovy/hobnob/Keeping_Strangers_Out_Spec.groovy)
-9. [Speaking HTTP through the door](specs/src/test/groovy/hobnob/Speaking_Http_Through_The_Door_Spec.groovy)
-10. [Choosing the settings](specs/src/test/groovy/hobnob/Choosing_The_Settings_Spec.groovy)
-11. [Running the program for the slow way](specs/src/test/groovy/hobnob/Running_The_Slow_Ways_Program_Spec.groovy)
+6. [Being the same peer again](specs/src/test/groovy/hobnob/Being_The_Same_Peer_Again_Spec.groovy)
+7. [Speaking HTTP through the door](specs/src/test/groovy/hobnob/Speaking_Http_Through_The_Door_Spec.groovy)
+8. [Choosing the settings](specs/src/test/groovy/hobnob/Choosing_The_Settings_Spec.groovy)
+
+**What you can rely on**
+
+9. [Keeping strangers out](specs/src/test/groovy/hobnob/Keeping_Strangers_Out_Spec.groovy)
+10. [Staying connected in silence](specs/src/test/groovy/hobnob/Staying_Connected_In_Silence_Spec.groovy)
+11. [Running for a long time](specs/src/test/groovy/hobnob/Running_For_A_Long_Time_Spec.groovy)
 12. [Connecting over the internet](specs/src/test/groovy/hobnob/Connecting_Over_The_Internet_Spec.groovy)
 13. [The shape of the code](specs/src/test/groovy/hobnob/The_Shape_Of_The_Code_Spec.groovy)
+
+**The slow way in detail**
+
+14. [Running the program for the slow way](specs/src/test/groovy/hobnob/Running_The_Slow_Ways_Program_Spec.groovy)
+15. [Connecting on the slow way](specs/src/test/groovy/hobnob/Connecting_On_The_Slow_Way_Spec.groovy)
+16. [Taking time on the slow way](specs/src/test/groovy/hobnob/Taking_Time_On_The_Slow_Way_Spec.groovy)
+17. [When the program for the slow way fails](specs/src/test/groovy/hobnob/When_The_Slow_Ways_Program_Fails_Spec.groovy)
 
 ## Working on Hobnob
 

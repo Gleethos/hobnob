@@ -7,8 +7,7 @@ public sealed interface HobnobReadiness {
     record Preparing() implements HobnobReadiness {}
 
     /// It is set up, and connected to the servers that help others to find it. Whether somebody gets through shows only
-    /// when somebody does: the networks in between may still block it. On the slow way, others may need
-    /// up to a minute to find a host that has just become ready.
+    /// when somebody does: the networks in between may still block it.
     ///
     /// When the device goes offline, the fast way becomes [TryingAgain] after about 15 seconds. The slow way notices
     /// that late, or not at all.

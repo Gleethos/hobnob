@@ -24,6 +24,9 @@ import java.util.function.Consumer;
 /// networks allow it, and through a relay that cannot read them otherwise.
 final class IrohTransport implements Transport {
 
+    /// How Iroh writes the TLS alert `no_application_protocol` (RFC 7301). It has no other way to tell.
+    private static final String NO_COMMON_PROTOCOL = "error 120:";
+
     private final HobnobPeerSecret secret;
     private final IrohEndpoints endpoints;
     private final IrohWorld world;
@@ -58,7 +61,9 @@ final class IrohTransport implements Transport {
         } catch (LinkageError missing) {
             throw new CannotReach(HobnobTrouble.Kind.UNAVAILABLE, "Iroh unavailable: " + IrohCall.reason(missing));
         } catch (Exception failed) {
-            throw new CannotReach(HobnobTrouble.Kind.FAILED, "Iroh dial failed: " + IrohCall.reason(failed));
+            String reason = IrohCall.reason(failed);
+            var kind = reason.contains(NO_COMMON_PROTOCOL) ? HobnobTrouble.Kind.OTHER_PROTOCOL : HobnobTrouble.Kind.FAILED;
+            throw new CannotReach(kind, "Iroh dial failed: " + reason);
         }
     }
 

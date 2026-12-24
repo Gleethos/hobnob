@@ -27,7 +27,7 @@ A host lets others connect to something on its device: a server that listens on 
 that server itself, as it would for programs on the same device, and tells Hobnob where it is.
 Hobnob then brings each guest there.
 
-HobnobHosting goes on for a long time, often for as long as the app runs. The network may come and go meanwhile. So
+Hosting goes on for a long time, often for as long as the app runs. The network may come and go meanwhile. So
 Hobnob keeps at it by itself, and the state says how each of the two ways into the host is.
 ''')
 @Subject([Hobnob, HobnobHosting, HobnobListeners])
@@ -319,11 +319,11 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             sockets.count { it.inputStream.read() == ('!' as char) as int } == 64
     }
 
-    def 'A guest with more than 16 sockets open at a time has to close one first'() {
+    def 'A guest can have 16 sockets open at a time, and one more waits until there is room'() {
         reportInfo """
             Hobnob limits how much a guest can use at a time, as a mistake in an app should not use up
-            a device. 16 sockets are more than a browser opens to one server. Another one is closed at once,
-            and gets through when one of the 16 has ended.
+            a device. 16 sockets are more than a browser opens to one server. But some HTTP clients open one for each request, and know nothing of
+            a limit. So a further one is not refused. It gets through when one of the 16 has ended.
         """
         given: 'a guest with 16 sockets open, through each of which it already got an answer'
             var greeter = closedLater(new TcpServer({ Socket socket ->
@@ -337,17 +337,20 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             var sockets = (1..16).collect { enter(door) }
             assert sockets.every { it.inputStream.read() == ('!' as char) as int }
 
-        when: 'its app opens one more'
+        when: 'its app opens one more, and waits for a second'
             var oneMore = enter(door)
+            oneMore.soTimeout = 1_000
+            oneMore.inputStream.read()
 
-        then: 'that one is closed without an answer'
-            readUntilItEnds(oneMore) == ''
+        then: 'there is no answer yet'
+            thrown(SocketTimeoutException)
 
         when: 'the app closes one of the 16'
             sockets.first().close()
+            oneMore.soTimeout = 10_000
 
-        then: 'there is room for another one'
-            soon.eventually { assert readFirst(enter(door)) == '!' }
+        then: 'the one that has waited gets its answer'
+            readFirst(oneMore) == '!'
     }
 
     def 'A host whose way in does not work tries again until it does'() {

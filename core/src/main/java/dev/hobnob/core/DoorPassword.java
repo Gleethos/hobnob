@@ -19,7 +19,7 @@ record DoorPassword(String text) {
     String pathPrefix() { return "/" + text + "/"; }
 
     void requireGreeting(String line) throws IOException {
-        if (!isSame(line, text)) throw new IOException("not the door's password");
+        if (!isSame(line, text)) throw new WrongPassword();
     }
 
     void requireInRequestLine(String line) throws IOException { var _ = takeOutOfRequestLine(line); }
@@ -32,13 +32,16 @@ record DoorPassword(String text) {
         String path = line.substring(afterMethod + 1, afterPath);
         String prefix = pathPrefix();
         if (path.length() < prefix.length() || !isSame(path.substring(0, prefix.length()), prefix))
-            throw new IOException("not the door's password");
+            throw new WrongPassword();
         String forHost = line.substring(0, afterMethod) + " /" + path.substring(prefix.length()) + line.substring(afterPath) + "\r\n";
         return forHost.getBytes(StandardCharsets.ISO_8859_1);
     }
 
     /// Turns `Referer: http://127.0.0.1:40123/<password>/soup` into `Referer: http://127.0.0.1:40123/soup`.
-    byte[] takeOutOfHeader(String line) { return line.replace(pathPrefix(), "/").getBytes(StandardCharsets.ISO_8859_1); }
+    /// The password is too long to be in there by accident, so it is taken out wherever it is.
+    byte[] takeOutOfHeader(String line) {
+        return line.replace(pathPrefix(), "/").replace("/" + text(), "/").replace(text(), "").getBytes(StandardCharsets.ISO_8859_1);
+    }
 
     /// Takes the same time wherever the first difference is, so that nobody can guess it bit by bit.
     private static boolean isSame(String one, String other) {

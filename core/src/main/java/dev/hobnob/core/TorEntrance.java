@@ -20,8 +20,10 @@ final class TorEntrance implements Transport.Entrance {
     private static final Duration PAUSE_AFTER_FAILURE = Duration.ofSeconds(10);
     private static final Duration TIME_TO_ANSWER = Duration.ofSeconds(2);
     /// How long it may take without the app being told that something is wrong.
-    private static final Duration TIME_TO_CONNECT = Duration.ofSeconds(20);
+    private static final Duration TIME_TO_CONNECT = Duration.ofSeconds(30);
     private static final Duration PAUSE_BETWEEN_CHECKS = Duration.ofSeconds(1);
+    private static final Duration TIME_FOR_GOODBYE = Duration.ofSeconds(1);
+    private static final Duration TIME_TO_TELL_RELAYS = Duration.ofMillis(300);
     private static final Duration TIME_TO_CLOSE = Duration.ofSeconds(10);
 
     private final HobnobPeerSecret secret;
@@ -30,6 +32,8 @@ final class TorEntrance implements Transport.Entrance {
     private final InetSocketAddress listener;
     private final Background background;
     private final Consumer<HobnobReadiness> report;
+    /// Only the keeper uses it.
+    private Duration patienceWithProgram = TorProgram.Running.PATIENCE_WITHOUT_PROGRESS;
     private final Thread keeper;
 
     TorEntrance(HobnobPeerSecret secret, HobnobProtocol protocol, TorProgram program, InetSocketAddress listener,
@@ -77,6 +81,7 @@ final class TorEntrance implements Transport.Entrance {
     }
 
     private HobnobTrouble serveUntilItEnds(TorProgram.Running tor, InetSocketAddress target) throws IOException, InterruptedException {
+        tor.control().askForNews(TorDeadline.in(TIME_TO_ANSWER, "Tor control reply timed out"));
         byte[] key = keyForTor();
         try {
             OnionAddress address = tor.control().addOnion(key, target, TorDeadline.in(TIME_TO_ANSWER, "Tor control reply timed out"));
@@ -84,14 +89,41 @@ final class TorEntrance implements Transport.Entrance {
         } finally {
             Arrays.fill(key, (byte) 0);
         }
+        try {
+            return reportUntilItEnds(tor);
+        } finally {
+            sayGoodbye(tor);
+        }
+    }
+
+    private HobnobTrouble reportUntilItEnds(TorProgram.Running tor) throws IOException, InterruptedException {
+        Duration patience = patienceWithProgram;
+        background.start("tor-watch", () -> tor.endWhenStuck(patience));
+        patienceWithProgram = TorProgram.Running.moreThan(patience);
         long deadline = System.nanoTime() + TIME_TO_CONNECT.toNanos();
         while (!tor.process().waitFor(PAUSE_BETWEEN_CHECKS)) {
-            if (tor.control().isConnected(TorDeadline.in(TIME_TO_ANSWER, "Tor control reply timed out")))
+            boolean isConnected = tor.control().isConnected(TorDeadline.in(TIME_TO_ANSWER, "Tor control reply timed out"));
+            if (isConnected && tor.control().isAnnounced())
                 report.accept(new HobnobReadiness.Ready());
             else if (System.nanoTime() - deadline > 0)
                 report.accept(new HobnobReadiness.TryingAgain(new HobnobTrouble(HobnobTrouble.Kind.TIMED_OUT, "Tor is not connected to its network")));
         }
-        return new HobnobTrouble(HobnobTrouble.Kind.FAILED, "Tor daemon exited");
+        return tor.whyItEnded().trouble();
+    }
+
+    /// This is done in any case, so an interruption is kept for later.
+    private void sayGoodbye(TorProgram.Running tor) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            tor.control().removeOnion(OnionAddress.of(secret.peerId()), TorDeadline.in(TIME_FOR_GOODBYE, "Tor control reply timed out"));
+            // The program says yes first and tells the relays then.
+            Thread.sleep(TIME_TO_TELL_RELAYS);
+        } catch (IOException ending) {
+            // Then the relays notice by themselves, only later.
+        } catch (InterruptedException closing) {
+            interrupted = true;
+        }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 
     /// Tor takes an Ed25519 key in the form it has after the first step of RFC 8032, section 5.1.5, in base64.

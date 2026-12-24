@@ -14,8 +14,13 @@ final class TorSocks {
     /// The port at which a host's onion service listens. It is a part of the agreement between peers.
     static final int PORT = 80;
 
+    /// The route for which no login is needed.
+    static final int USUAL_ROUTE = 0;
+
     private static final int VERSION = 5;
     private static final int WITHOUT_LOGIN = 0;
+    private static final int WITH_LOGIN = 2;
+    private static final int VERSION_OF_LOGIN = 1;
     private static final int CONNECT = 1;
     private static final int RESERVED = 0;
     private static final int NAME = 3;
@@ -29,12 +34,16 @@ final class TorSocks {
         this.deadline = deadline;
     }
 
-    /// A socket that leads to `host`, or to the reason why there is none.
-    static Socket connect(int socksPort, OnionAddress host, TorDeadline deadline) throws IOException, InterruptedException {
+    /// A socket that leads to `host`, or the reason why there is none.
+    ///
+    /// @param route any number. Two numbers do not share a route to the same host
+    static Socket connect(int socksPort, OnionAddress host, int route, TorDeadline deadline) throws IOException, InterruptedException {
         var socket = new Socket(Proxy.NO_PROXY);
         try {
             socket.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), socksPort), deadline.millisLeft());
-            new TorSocks(socket, deadline).askFor(host);
+            var socks = new TorSocks(socket, deadline);
+            socks.logIn(route);
+            socks.askFor(host);
             socket.setSoTimeout(0);
             return socket;
         } catch (IOException | InterruptedException | RuntimeException failed) {
@@ -43,9 +52,20 @@ final class TorSocks {
         }
     }
 
+    /// Tor accepts any name and password (RFC 1929), and keeps those apart that differ.
+    private void logIn(int route) throws IOException, InterruptedException {
+        int method = route == USUAL_ROUTE ? WITHOUT_LOGIN : WITH_LOGIN;
+        send(VERSION, 1, method);
+        if (read() != VERSION || read() != method) throw TorProblem.failed("Tor SOCKS refused the authentication method");
+        if (method == WITHOUT_LOGIN) return;
+        byte[] name = ("route-" + route).getBytes(StandardCharsets.US_ASCII);
+        send(VERSION_OF_LOGIN, name.length);
+        socket.getOutputStream().write(name);
+        send(1, '-');
+        if (read() != VERSION_OF_LOGIN || read() != 0) throw TorProblem.failed("Tor SOCKS refused the login");
+    }
+
     private void askFor(OnionAddress host) throws IOException, InterruptedException {
-        send(VERSION, 1, WITHOUT_LOGIN);
-        if (read() != VERSION || read() != WITHOUT_LOGIN) throw TorProblem.failed("Tor SOCKS refused the authentication method");
         byte[] name = host.host().getBytes(StandardCharsets.US_ASCII);
         send(VERSION, CONNECT, RESERVED, NAME, name.length);
         socket.getOutputStream().write(name);

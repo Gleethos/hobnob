@@ -30,8 +30,8 @@ whom and how much, but not what.
 The name of the app's `HobnobProtocol` is the ALPN of the connection. A guest with another one is turned away during the handshake.
 
 A host has room for 16 guests on this way. Further ones find no place, and come in on the slow way. When all places are taken,
-the host lets go of the guest that has been silent for the longest time, if that is 30 seconds for one that never got as far as the
-app's listener, or 10 minutes for another. Otherwise nobody has to leave.
+the host lets go of the guest that has been silent for the longest time, if that is 30 seconds for one that the app's listener has
+never answered, or 10 minutes for another. Otherwise nobody has to leave.
 
 The way in is `Ready` once the host is connected to one of the servers through which others find it. Hobnob checks that every 5 seconds.
 
@@ -47,9 +47,21 @@ program ends when Hobnob is closed, and by itself when the app's process is gone
 directory behind, which holds nothing of use any more.
 
 - A **host** runs it while it hosts, and has it make an onion service with port 80. If the program ends, it is started again after 10
-  seconds. The way in is `Ready` once the program has a connection through the Tor network. It notices only after minutes when the device
+  seconds. The way in is `Ready` once the program has a connection through the Tor network, and has announced there where guests get to the host.
+  Before it ends, the host takes the onion service back, so that guests do not wait for it. The program notices only after minutes when the device
   goes offline, so the state may be wrong for that long.
 - A **guest** starts it only once the fast way has failed, and keeps it until Hobnob is closed.
+
+Tor alone would sometimes wait for minutes, although the host is there. Hobnob knows three reasons, and does something about each:
+
+- **The host has started again.** Each time, it can be found at other relays, but Tor remembers the old ones for hours, and these may still say that the
+  host is on its way. So Hobnob has Tor forget what it knows (`SIGNAL NEWNYM`) when a guest connects again to a host, and when it has not got there 10, 30 and 70
+  seconds after Tor was connected.
+- **A relay does not answer.** Tor picks them at random, and waits for one that is silent, also when it is asked again. So every 10 seconds, Hobnob
+  asks the same program for another route, next to the ones that are under way, until its patience is over. The first one that arrives is used, also for all further streams. It gets
+  another route by logging in to the SOCKS port under another name, as Tor keeps those apart that log in differently.
+- **Tor does not get into its network.** When a program makes no progress for 30 seconds before it is connected, Hobnob ends it and starts another one. One that gets on slowly may go on.
+  Each time, the next one has twice as long, up to 5 minutes, so that this ends well in a very slow network too.
 
 ### Where to get the program
 
@@ -68,7 +80,8 @@ guest's app → door → [ way ] → bridge → host's listener
 door has a random password of 144 bits, which only the guest's app knows. The host hears nothing of a socket that does not begin with it. With an
 HTTP protocol, the password is the first part of the path. Hobnob takes it out of the path and the headers of each request, where a browser
 repeats it as the `Referer`, so neither the host's web server nor its logs see it. For the same reason it leaves out a client's offer to go on with HTTP/2 on the same
-socket. Up to 16 sockets of the app can be open at a time. One on which the app has finished sending counts for as long as the host may still
+socket. A request without the password gets an answer with the status 403, which says what is wrong. Up to 16 sockets of the app can be open at a time, and further ones wait for up to
+30 seconds. One on which the app has finished sending counts for as long as the host may still
 answer. When the app needs a place for another one, the host has to have said nothing on it for 30 seconds before Hobnob ends it.
 
 Sockets that have not said the password yet do not count, and are closed after 5 seconds. Up to 64 of them can wait. When another one comes, the
@@ -138,12 +151,16 @@ Hobnob was made from the code of these two, and does the same in the same order 
 |------------------------------------------------------------------------|--------------------------------------------------------------------------------|
 | The guest's HTTP client must not use a socket twice                     | It may, as the password is taken out of every request                           |
 | After the fast way failed, up to a second went into closing it          | It is closed in the background while the slow way starts                        |
-| A lost connection showed when the next request failed                   | The state says `Lost` at once                                                   |
+| A lost connection showed when the next request failed                   | The state says `Lost`: on the fast way as soon as Hobnob notices, on the slow way when the app needs the host and it is gone |
+| A 17th socket at the guest's door is closed                             | It waits for up to 30 seconds until there is room                               |
+| A guest whose protocol the host does not speak tries the slow way too   | It learns at once that this is the reason                                       |
 | A guest that opens no stream for 30 seconds, or no *new* one for 10 minutes, is dropped | Only when a new guest needs its place |
 | All guests of the fast way share 32 streams                             | Each guest has 32                                                               |
 | When the list of guests is full, any of them is forgotten               | The one that was not seen for the longest time                                  |
 | A first stream on the slow way that was not used is used however old it is | After 10 seconds a new one is made, as web servers close idle sockets           |
-| A way in counts as ready when it is open on the device                  | Only when the device is connected to the servers through which others find it. The state says when the fast way loses that connection |
+| When Tor waits for a relay that does not answer, or for a host that has started again since, so does everybody | After 10 seconds Hobnob looks for the host afresh, and on another route too. A program that does not get into the network is replaced |
+| A host that ends lets its onion service end with the program            | It takes it back before, so that guests learn sooner that it is gone            |
+| A way in counts as ready when it is open on the device                  | Only when others can find it. The state says when the fast way loses that connection |
 | Failures go to a log                                                    | They are in the state                                                           |
 
 ## What is not there yet

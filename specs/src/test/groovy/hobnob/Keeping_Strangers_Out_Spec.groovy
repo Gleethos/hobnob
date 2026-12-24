@@ -1,7 +1,12 @@
 package hobnob
 
+import dev.hobnob.api.HobnobTrouble
+import java.net.http.HttpResponse
+import java.net.http.HttpRequest
+import java.net.http.HttpClient
 import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
+import dev.hobnob.api.HobnobCommand
 import dev.hobnob.api.HobnobPeerSecret
 import dev.hobnob.api.HobnobListeners
 import dev.hobnob.api.HobnobDoor
@@ -112,8 +117,11 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
         when: 'a guest that speaks version 1 connects'
             var guest = open(HobnobPeerSecret.random(), HobnobProtocol.bytes('chess/1'))
 
-        then: 'it does not get in'
-            connect(guest, host.state().self()) instanceof HobnobConnection.Unreachable
+            var connection = connect(guest, host.state().self()) as HobnobConnection.Unreachable
+
+        then: 'it does not get in, and its app can tell the person that one of the two needs an update'
+            connection.fastWay().kind() == HobnobTrouble.Kind.OTHER_PROTOCOL
+            connection.slowWay().kind() == HobnobTrouble.Kind.OTHER_PROTOCOL
     }
 
     @Rollup
@@ -146,6 +154,28 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             'a guess'               | 'let me guess'
             'a web request'         | 'GET / HTTP/1.1'
             'a line without an end' | 'x' * 10_000
+    }
+
+    def 'Every door has a password of its own'() {
+        reportInfo """
+            An app may hand a door to somebody else, such as a browser. Whoever knows the password of that one should not get
+            through any other: not to another host, not to the same one after connecting again, and not on another device.
+        """
+        given: 'two hosts, and a guest that is connected to both'
+            var hosts = (1..2).collect { open(HobnobPeerSecret.random(), CHESS) }
+            hosts.each { startHosting(it, HobnobListeners.at(closedLater(TcpServer.silent()).address)) }
+            var ids = hosts*.state()*.self()
+            var guest = open(HobnobPeerSecret.random(), CHESS)
+            var passwordOf = { Hobnob peer, HobnobPeerId host -> ((connect(peer, host) as HobnobConnection.Connected).door() as HobnobDoor.Bytes).password() }
+            var passwords = ids.collect { passwordOf(guest, it) }
+
+        when: 'the guest disconnects from the first host and connects again, and another guest connects to that host too'
+            guest.tell(new HobnobCommand.Disconnect(ids[0]))
+            passwords << passwordOf(guest, ids[0]) << passwordOf(open(HobnobPeerSecret.random(), CHESS), ids[0])
+
+        then: 'the four doors have four passwords, each too long to guess'
+            passwords.toSet().size() == 4
+            passwords.every { it.length() >= 24 }
     }
 
     def 'Other programs cannot use up the places of the app at its door'() {
@@ -257,6 +287,8 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
         reportInfo """
             For HTTP the password is a part of the path, as in `http://127.0.0.1:40123/PASSWORD/soup`. This also protects against web
             pages: one that is open in the browser of the guest can send requests to local ports, but cannot guess the path.
+
+            A person may get there by mistake, for example when a page of the host has a link that begins with `/`. So the answer says what is wrong.
         """
         given: 'a guest that is connected to a host with a web server'
             var recipes = closedLater(new WebServer('/soup': 'Boil the water first.'))
@@ -266,10 +298,11 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
             var base = ((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Http).base()
 
         when: 'another program asks the same port for #path'
-            base.resolve(path).toURL().text
+            var answer = HttpClient.newHttpClient().send(HttpRequest.newBuilder(base.resolve(path)).build(), HttpResponse.BodyHandlers.ofString())
 
-        then: 'it gets no answer at all, and the web server of the host was not asked'
-            thrown(IOException)
+        then: 'it is told that this is forbidden, and the web server of the host was not asked'
+            answer.statusCode() == 403
+            answer.body().contains('links have to be relative')
             recipes.requests.empty
 
         where:

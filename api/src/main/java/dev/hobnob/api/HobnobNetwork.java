@@ -26,7 +26,8 @@ public sealed interface HobnobNetwork {
     /// A world on this device alone, for tests and for trying things out. Nothing leaves the device.
     ///
     /// The connections in it are real, and encrypted like all others. But the slow way is only played by a
-    /// stand-in here, which is as fast as the fast one, and needs no [program][HobnobSettings#slowWayProgram()].
+    /// stand-in here, which is as fast as the fast one, and needs no [program][HobnobSettings#slowWayProgram()]. It also notices at once
+    /// when a host has left, which the real one [does not][HobnobConnection.Connected].
     ///
     /// A host leaves a note about how to find it on the notice board, one for each way: a text file whose name
     /// begins with the host's [HobnobPeerId], with a local address such as `127.0.0.1:40123` in each line, at which it takes packets of UDP. So a test

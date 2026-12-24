@@ -17,6 +17,9 @@ public record HobnobTrouble(Kind kind, String details) {
         /// It ended with an error, for example because nobody with this [HobnobPeerId] was found.
         FAILED,
 
+        /// The host is there, but it speaks another [HobnobProtocol]. This is likely when the app is older on one of the two devices than on the other.
+        OTHER_PROTOCOL,
+
         /// This way cannot be used on this device at all, because a part of Hobnob is missing here:
         /// the [slow way's program][HobnobSettings#slowWayProgram()], or a library for this kind of device.
         UNAVAILABLE

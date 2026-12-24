@@ -3,7 +3,6 @@ package dev.hobnob.core;
 import dev.hobnob.api.HobnobProtocol;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -17,6 +16,7 @@ final class ListenerBridge implements AutoCloseable {
 
     private static final int STREAMS = 512;
     private static final Duration TIME_FOR_GREETING = Duration.ofSeconds(15);
+    private static final int BYTES_AT_A_TIME = 8192;
     private static final int MILLIS_TO_CONNECT = 3_000;
 
     private final InetSocketAddress listener;
@@ -36,9 +36,9 @@ final class ListenerBridge implements AutoCloseable {
     /// many already, it is closed at once.
     ///
     /// @param from    the local address that the listener sees as the guest's
-    /// @param reached runs once the listener has taken it
+    /// @param answered runs once the listener has said something on it
     /// @param ended   runs once the stream is closed
-    void bring(DuplexStream stream, InetAddress from, Runnable reached, Runnable ended) {
+    void bring(DuplexStream stream, InetAddress from, Runnable answered, Runnable ended) {
         if (!free.tryAcquire()) {
             stream.close();
             ended.run();
@@ -46,7 +46,7 @@ final class ListenerBridge implements AutoCloseable {
         }
         background.start("guest-stream", () -> {
             try (stream) {
-                join(stream, from, reached);
+                join(stream, from, answered);
             } catch (IOException broken) {
                 // The guest sees its stream end.
             } catch (InterruptedException closing) {
@@ -58,7 +58,7 @@ final class ListenerBridge implements AutoCloseable {
         });
     }
 
-    private void join(DuplexStream stream, InetAddress from, Runnable reached) throws IOException, InterruptedException {
+    private void join(DuplexStream stream, InetAddress from, Runnable answered) throws IOException, InterruptedException {
         // So that somebody who opens streams and says nothing cannot take the places of all others.
         Thread impatience = background.start("impatience", () -> {
             try {
@@ -75,19 +75,25 @@ final class ListenerBridge implements AutoCloseable {
             impatience.interrupt();
         }
         try (greeted) {
-            joinWithListener(greeted, from, reached);
+            joinWithListener(greeted, from, answered);
         }
     }
 
-    private void joinWithListener(DuplexStream stream, InetAddress from, Runnable reached) throws IOException, InterruptedException {
+    private void joinWithListener(DuplexStream stream, InetAddress from, Runnable answered) throws IOException, InterruptedException {
         try (var socket = new Socket()) {
             open.add(socket);
             try {
                 if (closed) return;
                 socket.bind(new InetSocketAddress(from, 0));
                 socket.connect(listener, MILLIS_TO_CONNECT);
-                reached.run();
-                Plumbing.join(socket, stream, InputStream::transferTo, background);
+                Plumbing.join(socket, stream, (fromListener, toGuest) -> {
+                    byte[] first = new byte[BYTES_AT_A_TIME];
+                    int length = fromListener.read(first);
+                    if (length < 0) return;
+                    answered.run();
+                    toGuest.write(first, 0, length);
+                    fromListener.transferTo(toGuest);
+                }, background);
             } catch (IOException | InterruptedException broken) {
                 Closing.cutOff(socket, protocol);
                 throw broken;

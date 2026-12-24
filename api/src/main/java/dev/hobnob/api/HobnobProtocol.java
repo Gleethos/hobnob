@@ -10,6 +10,8 @@ import java.util.regex.Pattern;
 /// older versions of it do not understand. The one exception is [Traffic#HTTP] on the slow way, where
 /// nothing tells the host which protocol a guest speaks.
 ///
+/// Hobnob compares the names, and not the kinds of [Traffic]. So two protocols of different kinds need different names.
+///
 /// @param name    1 to 100 visible ASCII characters without a space
 /// @param traffic what kind of language it is
 /// @throws IllegalArgumentException when `name` is not such a name

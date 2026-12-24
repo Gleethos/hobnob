@@ -1,5 +1,7 @@
 package hobnob
 
+import dev.hobnob.api.HobnobWay
+import java.util.concurrent.CopyOnWriteArrayList
 import dev.hobnob.api.HobnobCommand
 import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
@@ -41,7 +43,7 @@ class Running_The_Slow_Ways_Program_Spec extends HobnobSpecification {
 
     def 'Without the program, an app has only the fast way, and the state says so'() {
         reportInfo """
-            An app may not have the program for a certain kind of device. Then `HobnobSettings.slowWayProgram()` is empty. HobnobHosting works
+            An app may not have the program for a certain kind of device. Then `HobnobSettings.slowWayProgram()` is empty. Hosting works
             all the same, but only on the fast way. For the slow way the state says `Unavailable`, which means
             that trying again makes no sense. A guest that cannot use the fast way learns the same.
         """
@@ -56,12 +58,17 @@ class Running_The_Slow_Ways_Program_Spec extends HobnobSpecification {
                 assert ((peer.state().hosting() as HobnobHosting.On).slowWay() as HobnobReadiness.Unavailable).why().kind() == HobnobTrouble.Kind.UNAVAILABLE
             }
 
-        when: 'the app tells it to connect to somebody'
-            var connection = connect(peer, HobnobPeerSecret.random().peerId()) as HobnobConnection.Unreachable
+        when: 'the app tells it to connect to somebody, and looks at each new state'
+            var nobody = HobnobPeerSecret.random().peerId()
+            var seen = new CopyOnWriteArrayList<HobnobConnection>()
+            closedLater(peer.watch { peer.state().connectionTo(nobody).ifPresent { seen << it } })
+            var connection = connect(peer, nobody) as HobnobConnection.Unreachable
 
         then: 'the fast way got no answer, and the slow way is unavailable'
             connection.fastWay().kind() == HobnobTrouble.Kind.TIMED_OUT
             connection.slowWay().kind() == HobnobTrouble.Kind.UNAVAILABLE
+        and: 'the app did not have to tell a person that Hobnob is trying the slow way'
+            !(new HobnobConnection.Connecting(HobnobWay.SLOW) in seen)
     }
 
     @Rollup

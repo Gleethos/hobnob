@@ -4,7 +4,8 @@ import java.time.Duration;
 
 /// How long Hobnob tries a way to a host before it gives up on it.
 ///
-/// @param fastWay how long to wait for an answer on the fast way, before trying the slow one
+/// @param fastWay how long to wait for an answer on the fast way, before trying the slow one. Getting ready to ask may take as long again in a slow
+///                network, but usually takes a moment
 /// @param slowWay how long to wait for an answer on the slow way, before the host is [HobnobConnection.Unreachable].
 ///                Starting the slow way takes up to 7 seconds more
 /// @throws IllegalArgumentException when one of them is not more than zero, or is more than a day

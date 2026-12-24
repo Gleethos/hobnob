@@ -57,7 +57,13 @@ final class Visit {
         try {
             goAndStay(transports.fast(), HobnobWay.FAST);
         } catch (CannotReach fast) {
-            report.accept(this, new HobnobConnection.Connecting(HobnobWay.SLOW));
+            if (fast.trouble().kind() == HobnobTrouble.Kind.OTHER_PROTOCOL) {
+                // Nothing was in the way, so another way leads to the same answer.
+                var notTried = new HobnobTrouble(HobnobTrouble.Kind.OTHER_PROTOCOL, "not tried, as the host has answered on the fast way");
+                report.accept(this, new HobnobConnection.Unreachable(fast.trouble(), notTried));
+                return;
+            }
+            if (transports.slow().isAvailable()) report.accept(this, new HobnobConnection.Connecting(HobnobWay.SLOW));
             try {
                 goAndStay(transports.slow(), HobnobWay.SLOW);
             } catch (CannotReach slow) {

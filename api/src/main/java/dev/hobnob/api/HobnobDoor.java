@@ -20,8 +20,8 @@ public sealed interface HobnobDoor {
     /// socket. Hobnob takes the secret out of the path and the headers of each request, and leaves out an offer to go on
     /// with HTTP/2, and changes nothing else. A request whose headers contradict each other about its length ends the socket.
     ///
-    /// The host sees the port of the door in the header `Host`, and a link in a page
-    /// that begins with `/` does not lead through the door.
+    /// The host sees the port of the door in the header `Host`. A link in a page, or a redirect, that begins with `/`
+    /// does not lead through the door, but to an answer with the status 403. So the host uses relative ones, such as `soup` instead of `/soup`.
     ///
     /// An app that opens this address in a browser should know that browsers keep addresses, and with them the secret, in their history,
     /// and that a page of the host can read its own address. The secret is of no use once the connection has ended.

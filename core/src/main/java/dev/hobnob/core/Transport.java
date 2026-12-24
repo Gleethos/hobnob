@@ -11,6 +11,9 @@ import java.util.function.Consumer;
 /// behind this interface, so that another one can take its place.
 interface Transport extends AutoCloseable {
 
+    /// Whether there is any sense in trying. When not, trying says why.
+    default boolean isAvailable() { return true; }
+
     /// Connects to `host`. Takes as long as the settings' patience says, and tries once.
     Link reach(HobnobPeerId host) throws CannotReach, InterruptedException;
 

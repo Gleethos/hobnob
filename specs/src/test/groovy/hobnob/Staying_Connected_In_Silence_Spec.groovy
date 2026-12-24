@@ -1,5 +1,6 @@
 package hobnob
 
+import java.time.Duration
 import dev.hobnob.api.HobnobConnection
 import dev.hobnob.api.Hobnob
 import dev.hobnob.api.HobnobPeerSecret
@@ -62,6 +63,48 @@ class Staying_Connected_In_Silence_Spec extends HobnobSpecification {
         and: 'one of those who never said anything has lost its connection, and the others have not'
             soon.eventually { assert guests.count(isConnected) == 15 }
             isConnected(guests.first())
+    }
+
+    def 'Guests who talk, but to whom the server of the host never answers, make room as well'() {
+        reportInfo """
+            Everybody who knows the peer id can connect, and say anything. If that was enough to stay, 16 strangers could keep all others from the
+            fast way for a long time. What counts is that the server of the app has said something to a guest, as that is what it does with those whom it knows.
+        """
+        given: 'a host with a server that listens and never says a word'
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.silent()).address))
+
+        when: '16 guests connect, and each of them opens a socket and says something'
+            16.times {
+                var guest = open(HobnobPeerSecret.random(), CHESS)
+                say(enter((connect(guest, host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes), 'open up!')
+            }
+        and: 'another guest connects 31 seconds later'
+            Thread.sleep(31_000)
+            var newGuest = connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected
+
+        then: 'there is a place for it on the fast way'
+            newGuest.way() == HobnobWay.FAST
+    }
+
+    def 'A socket that waits for a place at the door is given up after 30 seconds'() {
+        given: 'a guest whose app uses all 16 places, and goes on using them'
+            var host = open(HobnobPeerSecret.random(), CHESS)
+            startHosting(host, HobnobListeners.at(closedLater(TcpServer.silent()).address))
+            var door = (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
+            16.times { enter(door) }
+
+        when: 'it opens one more'
+            var start = System.nanoTime()
+            var oneMore = enter(door)
+            oneMore.soTimeout = 40_000
+            var answer = readUntilItEnds(oneMore)
+            var time = Duration.ofNanos(System.nanoTime() - start)
+
+        then: 'that one ends after half a minute, so that the app does not wait for ever'
+            answer == ''
+            time > Duration.ofSeconds(28)
+            time < Duration.ofSeconds(35)
     }
 
     def 'An app can go on opening sockets, also when the server of the host never closes any'() {

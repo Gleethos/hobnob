@@ -105,7 +105,7 @@ class Connecting_Over_The_Internet_Spec extends HobnobSpecification {
             eventually.eventually { assert !(guest.state().connectionTo(host.state().self()).get() instanceof HobnobConnection.Connecting) }
 
         then: 'it does not get in, and not because nobody answered'
-            (guest.state().connectionTo(host.state().self()).get() as HobnobConnection.Unreachable).slowWay().kind() == HobnobTrouble.Kind.FAILED
+            (guest.state().connectionTo(host.state().self()).get() as HobnobConnection.Unreachable).slowWay().kind() == HobnobTrouble.Kind.OTHER_PROTOCOL
     }
 
     /** Has `guest` connect until it is connected on `way`, as an app would that tries again. */

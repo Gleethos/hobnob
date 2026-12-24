@@ -44,6 +44,8 @@ public final class HobnobCore implements Hobnob {
 
     /// A new Hobnob, which does nothing until it is [told][Hobnob#tell] to. Opening one does not touch the network.
     ///
+    /// It does not keep the program running: a host whose `main` returns ends, and has to wait for something if it should not.
+    ///
     /// Only one Hobnob at a time can host with the same secret. With two, guests get to either of them.
     public static Hobnob open(HobnobSettings settings) { return new HobnobCore(settings); }
 

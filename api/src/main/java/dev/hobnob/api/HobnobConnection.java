@@ -10,12 +10,17 @@ public sealed interface HobnobConnection {
 
     /// The host was reached, and `door` leads to it.
     ///
-    /// The app opens as many sockets to the door as it needs, up to 16 at a time; one more is closed at
-    /// once. It may take its time, and open the first one much later.
+    /// The app may have 16 sockets to the door open at a time. One more waits until another one has ended, and is closed when that
+    /// takes longer than 30 seconds. The app may take its time, and open the first one much later.
     ///
     /// When a device is offline for some seconds, what was sent meanwhile arrives later, and nothing else happens. A longer
-    /// outage ends all sockets. On the fast way, Hobnob notices that after about half a minute, and this becomes [Lost]. On the slow way it does not: an app whose sockets keep
-    /// ending tells Hobnob to [disconnect][HobnobCommand.Disconnect] and to [connect][HobnobCommand.Connect] again.
+    /// outage, or a host that has left, ends all sockets, and this becomes [Lost]:
+    ///
+    /// - On the **fast way**, Hobnob notices by itself: at once when the host was closed, and otherwise after about half a minute.
+    /// - On the **slow way**, nobody tells Hobnob. It looks for the host when a socket was cut off, or when a new one does not get there, and that may take as
+    ///   long as the [patience][HobnobPatience] for this way. While the app does nothing, this stays as it is.
+    ///
+    /// A socket may end a little earlier than the state says `Lost`. When the host's app runs, but does not take a socket, only that socket ends.
     ///
     /// @param door the local address to open sockets to
     /// @param way  how the bytes get to the host, which tells what to expect of them
