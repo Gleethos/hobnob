@@ -19,7 +19,7 @@ final class Plumbing {
     private Plumbing() {}
 
     interface Copying {
-        void copy(InputStream from, OutputStream to) throws IOException;
+        void copy(InputStream from, OutputStream to) throws IOException, InterruptedException;
     }
 
     /// Copies in both directions until both ended, and keeps each end where it is: when one side says that

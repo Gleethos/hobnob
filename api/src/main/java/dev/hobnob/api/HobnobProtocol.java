@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 /// `my-chess/1`.
 ///
 /// Host and guest need the same protocol to understand each other. A guest with another one is
-/// turned away, and to it the host is [HobnobConnection.Unreachable]. So an app counts up the number in the name when it changes what it says in a way that
+/// turned away, and to it the host is [HobnobConnection.Unreachable], with [HobnobTrouble.Kind#OTHER_PROTOCOL] as the reason. So an app counts up the number in the name when it changes what it says in a way that
 /// older versions of it do not understand. The one exception is [Traffic#HTTP] on the slow way, where
 /// nothing tells the host which protocol a guest speaks.
 ///

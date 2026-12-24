@@ -87,6 +87,7 @@ static String describe(HobnobHosting hosting) {
         case HobnobHosting.On(var _, HobnobReadiness.Ready _, var _) -> "Your friends can connect to you.";
         case HobnobHosting.On(var _, var _, HobnobReadiness.Ready _) -> "Your friends can connect to you, but slowly.";
         case HobnobHosting.On(var _, HobnobReadiness.TryingAgain _, var _) -> "Are you offline? Trying again...";
+        case HobnobHosting.On(var _, HobnobReadiness.Unavailable _, HobnobReadiness.Unavailable _) -> "This device cannot host.";
         case HobnobHosting.On _ -> "One moment...";
     };
 }
@@ -103,11 +104,16 @@ static String describe(HobnobConnection connection) {
         case HobnobConnection.Connecting(HobnobWay trying) when trying == HobnobWay.FAST -> "Connecting...";
         case HobnobConnection.Connecting _ -> "This network makes it difficult. Trying another way...";
         case HobnobConnection.Connected(HobnobDoor door, HobnobWay way) -> way == HobnobWay.FAST ? "Connected" : "Connected, but slow";
+        case HobnobConnection.Unreachable(HobnobTrouble fast, HobnobTrouble slow)
+                when Stream.of(fast, slow).anyMatch(trouble -> trouble.kind() == HobnobTrouble.Kind.OTHER_PROTOCOL) ->
+                "One of you needs a newer version of this app.";
         case HobnobConnection.Unreachable _ -> "There is nobody. Is the other app open?";
         case HobnobConnection.Lost _ -> "The connection broke off.";
     };
 }
 ```
+
+Here, `host` is the peer id that Ben got from Ada:
 
 ```java
 ben.watch(() -> ben.state().connectionTo(host).ifPresent(connection -> show(describe(connection)))); // First watch,
@@ -126,12 +132,15 @@ static Socket enter(HobnobDoor.Bytes door) throws IOException {
 ```
 
 When the host leaves, its sockets end, and the state says `Lost`. On the slow way, Hobnob only notices that when the app uses the door, and may need most of
-a minute to be sure. So while nothing is said, the connection may look fine, although nobody is there any more.
+a minute to be sure. So while nothing is said, the connection may look fine, although nobody is there any more. An app that may use the slow way gives each
+request a timeout, or has both sides say something now and then, and connects again when nothing comes back.
 
 ### Speaking HTTP
 
 If the host has a web server, choose `HobnobProtocol.http("my-recipes/1")` on both sides. The door is then a web address for the HTTP client
 that you use anyway. WebSocket works too. Links and redirects of the host have to be relative, such as `soup` instead of `/soup`, as the door's address has a path of its own.
+The client may keep as many sockets open, and send as many requests at once, as it likes. 16 requests are under way at a time, and the others wait. One that has waited for 30
+seconds is answered with the status 503.
 
 ```java
 static HttpRequest soup(HobnobDoor.Http door) { return HttpRequest.newBuilder(door.base().resolve("soup")).build(); }
@@ -201,22 +210,23 @@ as an app does. `./gradlew test` runs them and makes a report, in `specs/build/s
 5. [Ending a connection, and losing one](specs/src/test/groovy/hobnob/Ending_A_Connection_Spec.groovy)
 6. [Being the same peer again](specs/src/test/groovy/hobnob/Being_The_Same_Peer_Again_Spec.groovy)
 7. [Speaking HTTP through the door](specs/src/test/groovy/hobnob/Speaking_Http_Through_The_Door_Spec.groovy)
-8. [Choosing the settings](specs/src/test/groovy/hobnob/Choosing_The_Settings_Spec.groovy)
+8. [Asking for many pages at once](specs/src/test/groovy/hobnob/Asking_For_Many_Pages_At_Once_Spec.groovy)
+9. [Choosing the settings](specs/src/test/groovy/hobnob/Choosing_The_Settings_Spec.groovy)
 
 **What you can rely on**
 
-9. [Keeping strangers out](specs/src/test/groovy/hobnob/Keeping_Strangers_Out_Spec.groovy)
-10. [Staying connected in silence](specs/src/test/groovy/hobnob/Staying_Connected_In_Silence_Spec.groovy)
-11. [Running for a long time](specs/src/test/groovy/hobnob/Running_For_A_Long_Time_Spec.groovy)
-12. [Connecting over the internet](specs/src/test/groovy/hobnob/Connecting_Over_The_Internet_Spec.groovy)
-13. [The shape of the code](specs/src/test/groovy/hobnob/The_Shape_Of_The_Code_Spec.groovy)
+10. [Keeping strangers out](specs/src/test/groovy/hobnob/Keeping_Strangers_Out_Spec.groovy)
+11. [Staying connected in silence](specs/src/test/groovy/hobnob/Staying_Connected_In_Silence_Spec.groovy)
+12. [Running for a long time](specs/src/test/groovy/hobnob/Running_For_A_Long_Time_Spec.groovy)
+13. [Connecting over the internet](specs/src/test/groovy/hobnob/Connecting_Over_The_Internet_Spec.groovy)
+14. [The shape of the code](specs/src/test/groovy/hobnob/The_Shape_Of_The_Code_Spec.groovy)
 
 **The slow way in detail**
 
-14. [Running the program for the slow way](specs/src/test/groovy/hobnob/Running_The_Slow_Ways_Program_Spec.groovy)
-15. [Connecting on the slow way](specs/src/test/groovy/hobnob/Connecting_On_The_Slow_Way_Spec.groovy)
-16. [Taking time on the slow way](specs/src/test/groovy/hobnob/Taking_Time_On_The_Slow_Way_Spec.groovy)
-17. [When the program for the slow way fails](specs/src/test/groovy/hobnob/When_The_Slow_Ways_Program_Fails_Spec.groovy)
+15. [Running the program for the slow way](specs/src/test/groovy/hobnob/Running_The_Slow_Ways_Program_Spec.groovy)
+16. [Connecting on the slow way](specs/src/test/groovy/hobnob/Connecting_On_The_Slow_Way_Spec.groovy)
+17. [Taking time on the slow way](specs/src/test/groovy/hobnob/Taking_Time_On_The_Slow_Way_Spec.groovy)
+18. [When the program for the slow way fails](specs/src/test/groovy/hobnob/When_The_Slow_Ways_Program_Fails_Spec.groovy)
 
 ## Working on Hobnob
 

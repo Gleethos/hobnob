@@ -30,8 +30,12 @@ final class HttpRequests {
     private final DoorPassword password;
     private final InputStream client;
     private final OutputStream host;
+    private final HttpStream stream;
 
-    HttpRequests(DoorPassword password, InputStream client, OutputStream host) {
+    /// @param host   writes to `stream`
+    /// @param stream has to know when a request begins, and when it has been passed on
+    HttpRequests(DoorPassword password, InputStream client, OutputStream host, HttpStream stream) {
+        this.stream = stream;
         this.password = password;
         this.client = new BufferedInputStream(client, 16 * 1024);
         this.host = host;
@@ -48,18 +52,22 @@ final class HttpRequests {
     /// Passes on requests until the client sends no more.
     ///
     /// @param firstLine the first line of the first request, which was read already
-    void passOn(String firstLine) throws IOException {
+    void passOn(String firstLine) throws IOException, InterruptedException {
         for (String requestLine = firstLine; requestLine != null; requestLine = nextRequestLine()) {
+            stream.begin(requestLine.split(" ", 2)[0]);
             switch (passOnHead(requestLine)) {
                 case Body.OfLength(long bytes) -> passOn(bytes);
                 case Body.InChunks() -> passOnChunks();
                 case Body.AnotherProtocol() -> {
+                    stream.end();
                     if (!isNextARequest()) {
+                        stream.changeProtocol();
                         client.transferTo(host);
                         return;
                     }
                 }
             }
+            stream.end();
         }
     }
 

@@ -235,7 +235,7 @@ final class TorTransport implements Transport {
             });
         }
 
-        private DuplexStream watched(DuplexStream stream) { return new WatchedStream(stream, this::lookForHost); }
+        private DuplexStream watched(DuplexStream stream) { return new WatchedStream(stream, protocol, this::lookForHost); }
 
         private synchronized @Nullable Unused takeUnused() {
             Unused taken = unused;

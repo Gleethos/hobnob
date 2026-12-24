@@ -3,10 +3,10 @@ package dev.hobnob.core;
 import dev.hobnob.api.HobnobDoor;
 import dev.hobnob.api.HobnobProtocol;
 
-import java.io.FilterInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.InputStream;
+import java.io.FilterInputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -25,7 +25,6 @@ final class Door implements AutoCloseable {
     private static final int STRANGERS = 64;
     private static final Duration TIME_FOR_PASSWORD = Duration.ofSeconds(5);
     private static final Duration TIME_FOR_REST = Duration.ofSeconds(1);
-    private static final int MOST_BYTES_OF_REST = 64 * 1024;
 
     private final Link link;
     private final HobnobProtocol protocol;
@@ -95,13 +94,17 @@ final class Door implements AutoCloseable {
                 firstLine = FirstLine.read(socket, TIME_FOR_PASSWORD);
                 requirePassword(firstLine);
             } catch (WrongPassword wrong) {
-                if (protocol.traffic() == HobnobProtocol.Traffic.HTTP) explain(socket);
+                explain(socket, "403 Forbidden", """
+                        This address leads to another device, but only together with the first part of its path, which is missing here.
+                        If a page of that device brought you here: its links have to be relative ones, such as "soup" instead of "/soup".
+                        """);
                 throw wrong;
             } finally {
                 isNoStranger(socket);
             }
-            try (var place = places.take()) {
-                lead(socket, firstLine, place);
+            switch (protocol.traffic()) {
+                case HTTP -> leadRequests(socket, firstLine);
+                case BYTES -> lead(socket);
             }
         } catch (IOException broken) {
             Closing.cutOff(socket, protocol);
@@ -121,34 +124,50 @@ final class Door implements AutoCloseable {
         }
     }
 
-    /// A browser that follows a link of the host such as `/soup` ends up here, and a person should be able to find out why.
-    private static void explain(Socket socket) throws IOException {
-        byte[] why = """
-                This address leads to another device, but only together with the first part of its path, which is missing here.
-                If a page of that device brought you here: its links have to be relative ones, such as "soup" instead of "/soup".
-                """.getBytes(StandardCharsets.UTF_8);
-        String head = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " + why.length + "\r\nConnection: close\r\n\r\n";
+    /// Answers a web request that the host does not hear of, so that a person can find out why.
+    private void explain(Socket socket, String status, String text) throws IOException {
+        if (protocol.traffic() != HobnobProtocol.Traffic.HTTP) return;
+        byte[] why = text.getBytes(StandardCharsets.UTF_8);
+        String head = "HTTP/1.1 " + status + "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " + why.length + "\r\nConnection: close\r\n\r\n";
         var output = socket.getOutputStream();
         output.write(head.getBytes(StandardCharsets.US_ASCII));
         output.write(why);
         socket.shutdownOutput();
         // Without reading the rest of the request, closing the socket could destroy the answer.
-        socket.setSoTimeout((int) TIME_FOR_REST.toMillis());
-        socket.getInputStream().skipNBytes(MOST_BYTES_OF_REST);
+        long deadline = System.nanoTime() + TIME_FOR_REST.toNanos();
+        var input = socket.getInputStream();
+        byte[] rest = new byte[8192];
+        for (long left; (left = Duration.ofNanos(deadline - System.nanoTime()).toMillis()) > 0; ) {
+            socket.setSoTimeout((int) left);
+            if (input.read(rest) < 0) return;
+        }
     }
 
     /// The host hears of a socket only now that the password was right.
-    private void lead(Socket socket, String firstLine, DoorPlaces.Place place) throws IOException, InterruptedException {
-        try (DuplexStream stream = link.open()) {
+    private void lead(Socket socket) throws IOException, InterruptedException {
+        try (var place = places.take(); DuplexStream stream = link.open()) {
             Plumbing.join(socket, new Noticed(stream, place::isHeardOf), (app, host) -> {
-                switch (protocol.traffic()) {
-                    case HTTP -> new HttpRequests(password, app, host).passOn(firstLine);
-                    case BYTES -> app.transferTo(host);
-                }
+                app.transferTo(host);
                 place.onlyWaits(() -> {
                     Closing.cutOff(socket, protocol);
                     Closing.quietly(stream);
                 });
+            }, background);
+        }
+    }
+
+    private void leadRequests(Socket socket, String firstLine) throws IOException, InterruptedException {
+        try (var stream = new HttpStream(link, places)) {
+            Plumbing.join(socket, stream, (app, host) -> {
+                try {
+                    new HttpRequests(password, app, host, stream).passOn(firstLine);
+                    stream.onlyWaits();
+                } catch (NoPlace late) {
+                    explain(socket, "503 Service Unavailable", """
+                            The app has too many requests under way at the same time. The host has not heard of this one.
+                            """);
+                    throw late;
+                }
             }, background);
         }
     }
@@ -170,9 +189,9 @@ final class Door implements AutoCloseable {
         @Override public void finishOutput() throws IOException { stream.finishOutput(); }
         @Override public void close() { stream.close(); }
     }
-
     @Override public void close() {
         Closing.quietly(entry);
+        places.close();
         open.forEach(socket -> Closing.cutOff(socket, protocol));
         link.close();
     }

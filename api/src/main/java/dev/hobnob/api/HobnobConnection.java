@@ -10,7 +10,7 @@ public sealed interface HobnobConnection {
 
     /// The host was reached, and `door` leads to it.
     ///
-    /// The app may have 16 sockets to the door open at a time. One more waits until another one has ended, and is closed when that
+    /// The app may have 16 sockets to the door open at a time, or, with [HTTP][HobnobDoor.Http], 16 requests under way. One more waits until another one has ended, and is given up when that
     /// takes longer than 30 seconds. The app may take its time, and open the first one much later.
     ///
     /// When a device is offline for some seconds, what was sent meanwhile arrives later, and nothing else happens. A longer

@@ -310,6 +310,27 @@ class Keeping_Strangers_Out_Spec extends HobnobSpecification {
     }
 
     @Rollup
+    def 'A program that goes on sending after a wrong web address is not listened to for long'() {
+        given: 'a guest with a door for HTTP'
+            var host = open(HobnobPeerSecret.random(), RECIPES)
+            startHosting(host, HobnobListeners.at(closedLater(new WebServer([:])).address))
+            var base = ((connect(open(HobnobPeerSecret.random(), RECIPES), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Http).base()
+
+        when: 'another program asks for a page without the password, and then sends a byte every now and then'
+            var socket = closedLater(new Socket(base.host, base.port))
+            say(socket, 'GET /soup HTTP/1.1\r\n')
+            var start = System.nanoTime()
+            try {
+                while (Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(8)) {
+                    say(socket, 'x')
+                    Thread.sleep(100)
+                }
+            } catch (IOException ignored) { /* Nobody takes it any more. */ }
+
+        then: 'the socket is closed after a second or two'
+            Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(5)
+    }
+
     def 'Hobnob\'s secrets do not get into a log by accident'() {
         reportInfo """
             Programmers write values to a log when something goes wrong, and logs are passed on. So the text of a value leaves

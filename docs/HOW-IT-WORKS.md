@@ -84,6 +84,11 @@ socket. A request without the password gets an answer with the status 403, which
 30 seconds. One on which the app has finished sending counts for as long as the host may still
 answer. When the app needs a place for another one, the host has to have said nothing on it for 30 seconds before Hobnob ends it.
 
+HTTP clients keep a socket open after its request was answered, for one that may follow. Hobnob listens to where each answer ends. Then the place, and the stream to the host that goes with it, go to
+another socket if one needs them. The app's socket stays open, and its next request gets a new stream, once it is its turn. So with HTTP only the requests that are under way count.
+An answer that is still coming, such as a stream of events, and a WebSocket keep their place. A request that finds none in time gets an
+answer with the status 503, and the host has not heard of it.
+
 Sockets that have not said the password yet do not count, and are closed after 5 seconds. Up to 64 of them can wait. When another one comes, the
 one that has waited for the longest time is closed, so that another program cannot keep the app out.
 
@@ -122,7 +127,7 @@ stateDiagram-v2
     Fast --> Slow: none within 3 seconds
     Slow --> Connected: an answer
     Slow --> Unreachable: none within 45 seconds
-    Connected --> Lost: the connection breaks
+    Connected --> Lost: the connection breaks (noticed on the slow way when the app uses it)
     Lost --> Fast: Connect
     Unreachable --> Fast: Connect
 ```
@@ -152,7 +157,7 @@ Hobnob was made from the code of these two, and does the same in the same order 
 | The guest's HTTP client must not use a socket twice                     | It may, as the password is taken out of every request                           |
 | After the fast way failed, up to a second went into closing it          | It is closed in the background while the slow way starts                        |
 | A lost connection showed when the next request failed                   | The state says `Lost`: on the fast way as soon as Hobnob notices, on the slow way when the app needs the host and it is gone |
-| A 17th socket at the guest's door is closed                             | It waits for up to 30 seconds until there is room                               |
+| A 17th socket at the guest's door is closed                             | It waits for up to 30 seconds until there is room. With HTTP, only the requests that are under way count |
 | A guest whose protocol the host does not speak tries the slow way too   | It learns at once that this is the reason                                       |
 | A guest that opens no stream for 30 seconds, or no *new* one for 10 minutes, is dropped | Only when a new guest needs its place |
 | All guests of the fast way share 32 streams                             | Each guest has 32                                                               |

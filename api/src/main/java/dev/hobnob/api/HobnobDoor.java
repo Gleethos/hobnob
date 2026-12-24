@@ -20,6 +20,9 @@ public sealed interface HobnobDoor {
     /// socket. Hobnob takes the secret out of the path and the headers of each request, and leaves out an offer to go on
     /// with HTTP/2, and changes nothing else. A request whose headers contradict each other about its length ends the socket.
     ///
+    /// The client can keep as many sockets open as it likes. Up to 16 requests are under way at a time, and further ones wait for their turn. A stream of events and a WebSocket are
+    /// under way for as long as they last. A request that has waited for 30 seconds gets an answer with the status 503, and the host has not heard of it.
+    ///
     /// The host sees the port of the door in the header `Host`. A link in a page, or a redirect, that begins with `/`
     /// does not lead through the door, but to an answer with the status 403. So the host uses relative ones, such as `soup` instead of `/soup`.
     ///

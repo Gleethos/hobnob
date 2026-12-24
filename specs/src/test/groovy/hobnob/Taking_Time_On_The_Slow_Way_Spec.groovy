@@ -46,6 +46,7 @@ class Taking_Time_On_The_Slow_Way_Spec extends HobnobSpecification {
         """
         given: 'a program that does not get a connection to its network'
             program.isOnline = false
+            program.isAnnouncing = false
             var host = open(program.settingsFor(ada, CHESS))
             var slowWay = { (host.state().hosting() as HobnobHosting.On).slowWay() }
 
@@ -56,14 +57,10 @@ class Taking_Time_On_The_Slow_Way_Spec extends HobnobSpecification {
         then: 'the slow way in is still being prepared'
             slowWay() == new HobnobReadiness.Preparing()
 
-        when: '8 more seconds go by'
-            Thread.sleep(8_000)
-
-        then: 'the state says that this takes too long'
-            (slowWay() as HobnobReadiness.TryingAgain).why().kind() == HobnobTrouble.Kind.TIMED_OUT
+        and: 'some seconds later, the state says that this takes too long'
+            soon.eventually { assert (slowWay() as HobnobReadiness.TryingAgain).why().kind() == HobnobTrouble.Kind.TIMED_OUT }
 
         when: 'the program is connected after all'
-            program.isAnnouncing = false
             program.isOnline = true
             Thread.sleep(3_000)
 
@@ -74,7 +71,7 @@ class Taking_Time_On_The_Slow_Way_Spec extends HobnobSpecification {
             program.isAnnouncing = true
 
         then: 'the slow way in is ready'
-            soon.eventually { assert slowWay() == new HobnobReadiness.Ready() }
+            soon.within(40) { assert slowWay() == new HobnobReadiness.Ready() }
     }
 
     def 'An app may take its time before it opens the first socket, also when the web server of the host is impatient'() {

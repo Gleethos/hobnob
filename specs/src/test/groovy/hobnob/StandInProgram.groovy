@@ -30,7 +30,7 @@ class StandInProgram implements AutoCloseable {
     /** Whether the program says that it is connected to its network. */
     volatile boolean isOnline = true
 
-    /** Whether the program announces a host in its network, so that others can find it. */
+    /** Whether the program announces a host in its network, so that others can find it, once it is connected. */
     volatile boolean isAnnouncing = true
 
     /** Whether the route that the program takes when nobody asks for another one leads to somebody who does not answer. */
@@ -113,7 +113,7 @@ read -r end
                 }
                 if (command == 'SIGNAL NEWNYM') remembered = null
                 if (command.startsWith('DEL_ONION')) waysIn.remove(wayIn)
-                if (command == 'GETINFO status/circuit-established' && isAnnouncing && waysIn.add(wayIn)) {
+                if (command == 'GETINFO status/circuit-established' && isAnnouncing && progress(number) == 100 && waysIn.add(wayIn)) {
                     HobnobSpecification.say(socket, "650 HS_DESC UPLOADED ${addressOf(host)} UNKNOWN \$${'0' * 40}~somebody\r\n")
                 }
                 HobnobSpecification.say(socket, answerTo(command, number) + '250 OK\r\n')

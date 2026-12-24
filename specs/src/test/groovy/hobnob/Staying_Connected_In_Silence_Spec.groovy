@@ -90,9 +90,11 @@ class Staying_Connected_In_Silence_Spec extends HobnobSpecification {
     def 'A socket that waits for a place at the door is given up after 30 seconds'() {
         given: 'a guest whose app uses all 16 places, and goes on using them'
             var host = open(HobnobPeerSecret.random(), CHESS)
-            startHosting(host, HobnobListeners.at(closedLater(TcpServer.silent()).address))
+            var server = closedLater(TcpServer.silent())
+            startHosting(host, HobnobListeners.at(server.address))
             var door = (connect(open(HobnobPeerSecret.random(), CHESS), host.state().self()) as HobnobConnection.Connected).door() as HobnobDoor.Bytes
             16.times { enter(door) }
+            soon.eventually { assert server.callers.size() == 16 }
 
         when: 'it opens one more'
             var start = System.nanoTime()
