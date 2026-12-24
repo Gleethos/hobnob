@@ -10,11 +10,16 @@ import dev.hobnob.api.LocalDoor
 import dev.hobnob.api.Network
 import dev.hobnob.api.Network.Obstacle
 import dev.hobnob.api.Readiness
+import dev.hobnob.api.Trouble
+import dev.hobnob.api.Way
 import spock.lang.Narrative
+import spock.lang.Rollup
 import spock.lang.Subject
 import spock.lang.Title
 
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 @Title('Hosting guests')
 @Narrative('''
@@ -90,6 +95,48 @@ class Hosting_Guests_Spec extends HobnobSpecification {
 
         then: 'it comes from the address that Ben had before'
             server.callers.last() == '127.1.0.1'
+    }
+
+    def 'A host that asks for a password holds back the guest who guesses, and nobody else'() {
+        reportInfo """
+            Everybody who knows the peer id of a host can connect to it. A host that is not for everybody asks its guests who they are.
+            How is up to the two apps. Here each guest sends a password as the first line on each socket. The connection is
+            encrypted, so nobody in between learns it.
+
+            Somebody who tries one password after the other should not get many attempts. As each guest of the fast way has a local address of its own, the
+            server can count the wrong passwords of each, and Cleo still gets in after Mallory was locked out.
+        """
+        given: 'a host with a server that asks for a password, and locks out whoever got it wrong three times'
+            var wrongPasswordsFrom = new ConcurrentHashMap<String, Integer>()
+            var server = closedLater(new TcpServer({ Socket socket ->
+                var caller = socket.inetAddress.hostAddress
+                var password = socket.inputStream.newReader('UTF-8').readLine()
+                if (wrongPasswordsFrom.getOrDefault(caller, 0) >= 3) say(socket, 'You are locked out.')
+                else if (password == 'swordfish') say(socket, 'Welcome!')
+                else {
+                    wrongPasswordsFrom.merge(caller, 1, Integer::sum)
+                    say(socket, 'Wrong password.')
+                }
+            }))
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(server.address))
+        and: 'two guests, and how each of them tries a password'
+            var mallory = (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var cleo = (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            var tryPassword = { LocalDoor.Bytes door, String password ->
+                var socket = enter(door)
+                say(socket, password + '\n')
+                return readAll(socket)
+            }
+
+        when: 'Mallory guesses three times, and then happens to find the right password'
+            var answers = ['123456', 'password', 'qwertz', 'swordfish'].collect { tryPassword(mallory, it) }
+
+        then: 'that is too late'
+            answers == ['Wrong password.', 'Wrong password.', 'Wrong password.', 'You are locked out.']
+
+        and: 'Cleo, who knows the password, gets in'
+            tryPassword(cleo, 'swordfish') == 'Welcome!'
     }
 
     def 'Guests of the slow way are anonymous, and a host can have a listener of their own for them'() {
@@ -183,6 +230,48 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             guest.state().connectionTo(host.state().self()).get() == connection
     }
 
+    def 'On the fast way there is room for 16 guests at a time, and further ones come in on the slow way'() {
+        reportInfo """
+            Hobnob limits how many guests a device has to serve on the fast way. When all places are
+            taken, the next guest is not sent away, but tries the slow way, as always when the fast one does not work.
+        """
+        given: 'a host with 16 guests, all of whom use a socket'
+            var server = closedLater(new TcpServer({ Socket socket ->
+                socket.outputStream.write('!'.bytes)
+                socket.inputStream.readAllBytes()
+            }))
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(server.address))
+            var connections = (1..16).collect { connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected }
+            assert connections.every { it.way() == Way.FAST && enter(it.door() as LocalDoor.Bytes).inputStream.read() == ('!' as char) as int }
+
+        when: 'one more connects'
+            var oneMore = connect(open(Identity.random(), CHESS, thisDevice, IMPATIENT), host.state().self()) as Connection.Connected
+
+        then: 'it is connected on the slow way, and gets its answer as well'
+            oneMore.way() == Way.SLOW
+            enter(oneMore.door() as LocalDoor.Bytes).inputStream.read() == ('!' as char) as int
+    }
+
+    def 'Each guest can have 16 sockets open, however many the others have'() {
+        given: 'a host with a server that greets each socket and then waits'
+            var greeter = closedLater(new TcpServer({ Socket socket ->
+                socket.outputStream.write('!'.bytes)
+                socket.inputStream.readAllBytes()
+            }))
+            var host = open(Identity.random(), CHESS)
+            startHosting(host, Listeners.at(greeter.address))
+
+        when: 'each of four guests opens 16 sockets, and none of them is closed'
+            var doors = (1..4).collect {
+                (connect(open(Identity.random(), CHESS), host.state().self()) as Connection.Connected).door() as LocalDoor.Bytes
+            }
+            var sockets = doors.collectMany { door -> (1..16).collect { enter(door) } }
+
+        then: 'all 64 are greeted'
+            sockets.count { it.inputStream.read() == ('!' as char) as int } == 64
+    }
+
     def 'A guest with more than 16 sockets open at a time has to close one first'() {
         reportInfo """
             Hobnob limits how much a guest can use at a time, as a mistake in an app should not use up
@@ -202,7 +291,7 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             assert sockets.every { it.inputStream.read() == ('!' as char) as int }
 
         when: 'its app opens one more'
-            var oneMore = new Socket(door.address().address, door.address().port)
+            var oneMore = enter(door)
 
         then: 'that one is closed without an answer'
             readUntilItEnds(oneMore) == ''
@@ -211,7 +300,7 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             sockets.first().close()
 
         then: 'there is room for another one'
-            soon.eventually { assert enter(door).inputStream.read() == ('!' as char) as int }
+            soon.eventually { assert readFirst(enter(door)) == '!' }
     }
 
     def 'A host whose way in does not work tries again until it does'() {
@@ -248,10 +337,38 @@ class Hosting_Guests_Spec extends HobnobSpecification {
             }
     }
 
+    def 'A host that is offline says that nobody gets through to it, and goes on trying'() {
+        reportInfo """
+            Setting up the ways in is not enough: the device also has to be connected to the network, or nobody finds it. An app that shows a QR
+            code should not claim that friends can connect while the device is on a plane. So a way is only `Ready` once it is connected. When that takes longer than
+            some seconds, the state says `TryingAgain`.
+        """
+        given: 'a peer in a network that lets nothing through'
+            var host = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED).with(Obstacle.SLOW_WAY_BLOCKED))
+        and: 'an app that writes down how each way in is'
+            var seen = new CopyOnWriteArrayList<Readiness>()
+            host.watch { if (host.state().hosting() instanceof Hosting.On on) seen.addAll([on.fastWay(), on.slowWay()]) }
+
+        when: 'the app tells it to host'
+            host.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.shouting()).address)))
+
+        then: 'the state says after a while that it did not work in time'
+            soon.eventually {
+                var hosting = host.state().hosting() as Hosting.On
+                assert (hosting.fastWay() as Readiness.TryingAgain).why().kind() == Trouble.Kind.TIMED_OUT
+                assert (hosting.slowWay() as Readiness.TryingAgain).why().kind() == Trouble.Kind.TIMED_OUT
+            }
+
+        and: 'neither way was ever ready'
+            !seen.contains(new Readiness.Ready())
+    }
+
+    @Rollup
     def 'Hobnob brings guests only to a server on the same device'() {
         reportInfo """
-            Listeners have to be loopback addresses, such as `127.0.0.1`, with a port. Otherwise a mistake in an app could send
-            the guests, whose connection was encrypted up to here, on through a network without encryption.
+            Listeners have to be IPv4 loopback addresses, such as `127.0.0.1`, with a port. Otherwise a mistake in an app could send
+            the guests, whose connection was encrypted up to here, on through a network without encryption. IPv6 does not work, as
+            the addresses that tell guests apart belong to IPv4.
         """
         when: 'an app makes listeners with the address #address'
             Listeners.at(address)
@@ -262,8 +379,19 @@ class Hosting_Guests_Spec extends HobnobSpecification {
         where:
             address << [new InetSocketAddress('192.0.2.7', 8080),
                         new InetSocketAddress('0.0.0.0', 8080),
+                        new InetSocketAddress('::1', 8080),
                         new InetSocketAddress('127.0.0.1', 0),
                         InetSocketAddress.createUnresolved('localhost', 8080)]
+    }
+
+    /** The first character that comes out of `socket`, or nothing when it ended before. */
+    private static String readFirst(Socket socket) {
+        try {
+            int first = socket.inputStream.read()
+            return first < 0 ? '' : Character.toString(first)
+        } catch (IOException ignored) {
+            return ''
+        }
     }
 
     /** Connects `guest` to `host` if it is not, and has it say something and hear the answer. */
@@ -272,16 +400,5 @@ class Hosting_Guests_Spec extends HobnobSpecification {
         var socket = enter(connection.door() as LocalDoor.Bytes)
         sayAndFinish(socket, 'hello')
         assert readAll(socket) == 'HELLO'
-    }
-
-    /** What comes out of `socket` until it ends, in whatever way. */
-    private static String readUntilItEnds(Socket socket) {
-        var read = new StringBuilder()
-        try {
-            for (int next; (next = socket.inputStream.read()) >= 0; ) read.append(next as char)
-        } catch (SocketTimeoutException stillOpen) {
-            throw new AssertionError('the socket is still open' as Object, stillOpen)
-        } catch (IOException ignored) { /* It ended with an error, which is an end too. */ }
-        return read
     }
 }

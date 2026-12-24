@@ -28,7 +28,7 @@ public final class Identity {
         this.peerId = PeerId.of(publicKeyOf(secret));
     }
 
-    /// Somebody new.
+    /// A new identity, which nobody else has.
     public static Identity random() {
         byte[] secret = new byte[SECRET_BYTES];
         new SecureRandom().nextBytes(secret);

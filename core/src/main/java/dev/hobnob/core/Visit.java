@@ -3,7 +3,7 @@ package dev.hobnob.core;
 import dev.hobnob.api.Connection;
 import dev.hobnob.api.PeerId;
 import dev.hobnob.api.Protocol;
-import dev.hobnob.api.Speed;
+import dev.hobnob.api.Way;
 import dev.hobnob.api.Trouble;
 import org.jspecify.annotations.Nullable;
 
@@ -19,7 +19,7 @@ final class Visit {
     private static final Duration TIME_FOR_EARLIER_VISIT_TO_END = Duration.ofSeconds(3);
 
     private final PeerId host;
-    private final Ways ways;
+    private final Transports transports;
     private final Protocol protocol;
     private final Background background;
     private final BiConsumer<Visit, Connection> report;
@@ -29,10 +29,10 @@ final class Visit {
     ///                the host takes both for the same guest
     /// @param report  hears how it goes, but not when the visit was cancelled
     /// @param ended   runs at the end, however it came
-    Visit(PeerId host, @Nullable Visit earlier, Ways ways, Protocol protocol, Background background,
+    Visit(PeerId host, @Nullable Visit earlier, Transports transports, Protocol protocol, Background background,
           BiConsumer<Visit, Connection> report, Consumer<Visit> ended) {
         this.host = host;
-        this.ways = ways;
+        this.transports = transports;
         this.protocol = protocol;
         this.background = background;
         this.report = report;
@@ -55,20 +55,20 @@ final class Visit {
 
     private void go() throws InterruptedException {
         try {
-            goAndStay(ways.fast(), Speed.FAST);
+            goAndStay(transports.fast(), Way.FAST);
         } catch (CannotReach fast) {
-            report.accept(this, new Connection.Connecting(Speed.SLOW));
+            report.accept(this, new Connection.Connecting(Way.SLOW));
             try {
-                goAndStay(ways.slow(), Speed.SLOW);
+                goAndStay(transports.slow(), Way.SLOW);
             } catch (CannotReach slow) {
                 report.accept(this, new Connection.Unreachable(fast.trouble(), slow.trouble()));
             }
         }
     }
 
-    private void goAndStay(Way way, Speed speed) throws CannotReach, InterruptedException {
-        try (Door door = openDoorTo(way.reach(host))) {
-            report.accept(this, new Connection.Connected(door.address(), speed));
+    private void goAndStay(Transport transport, Way way) throws CannotReach, InterruptedException {
+        try (Door door = openDoorTo(transport.reach(host))) {
+            report.accept(this, new Connection.Connected(door.address(), way));
             door.awaitEndOfLink();
         }
         report.accept(this, new Connection.Lost());

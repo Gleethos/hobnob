@@ -6,9 +6,9 @@ import java.time.Duration;
 ///
 /// @param nanos    the time of [System#nanoTime()] then
 /// @param whenLate what to say when it was not
-record Deadline(long nanos, String whenLate) {
+record TorDeadline(long nanos, String whenLate) {
 
-    static Deadline in(Duration time, String whenLate) { return new Deadline(System.nanoTime() + time.toNanos(), whenLate); }
+    static TorDeadline in(Duration time, String whenLate) { return new TorDeadline(System.nanoTime() + time.toNanos(), whenLate); }
 
     /// How long there is still, at least one millisecond, as none means forever to a socket.
     ///

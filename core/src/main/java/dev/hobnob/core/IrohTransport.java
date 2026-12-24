@@ -22,7 +22,7 @@ import java.util.function.Consumer;
 
 /// The way through [Iroh](https://iroh.computer): connections of QUIC, straight from device to device when the
 /// networks allow it, and through a relay that cannot read them otherwise.
-final class IrohWay implements Way {
+final class IrohTransport implements Transport {
 
     private final Identity identity;
     private final IrohEndpoints endpoints;
@@ -31,7 +31,7 @@ final class IrohWay implements Way {
     private final GuestAddresses guestAddresses;
     private final Background background;
 
-    IrohWay(Identity identity, IrohEndpoints endpoints, Duration patience, GuestAddresses guestAddresses, Background background) {
+    IrohTransport(Identity identity, IrohEndpoints endpoints, Duration patience, GuestAddresses guestAddresses, Background background) {
         this.identity = identity;
         this.endpoints = endpoints;
         this.world = endpoints.world();
@@ -104,7 +104,7 @@ final class IrohWay implements Way {
         @Override public DuplexStream open() throws IOException, InterruptedException {
             try {
                 BiStream stream = IrohCall.await(connection::openBi, patience);
-                return new IrohStream(Objects.requireNonNull(stream));
+                return StreamGreeting.begin(endpoints.protocol(), new IrohStream(Objects.requireNonNull(stream)));
             } catch (InterruptedException closing) {
                 throw closing;
             } catch (Exception failed) {

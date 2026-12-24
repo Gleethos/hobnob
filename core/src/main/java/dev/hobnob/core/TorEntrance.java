@@ -15,10 +15,13 @@ import java.util.Base64;
 import java.util.function.Consumer;
 
 /// Lets guests in through Tor: a program that keeps an onion service, and is started again when it ends.
-final class TorEntrance implements Way.Entrance {
+final class TorEntrance implements Transport.Entrance {
 
     private static final Duration PAUSE_AFTER_FAILURE = Duration.ofSeconds(10);
-    private static final Duration TIME_TO_ADD_SERVICE = Duration.ofSeconds(2);
+    private static final Duration TIME_TO_ANSWER = Duration.ofSeconds(2);
+    /// How long it may take without the app being told that something is wrong.
+    private static final Duration TIME_TO_CONNECT = Duration.ofSeconds(20);
+    private static final Duration PAUSE_BETWEEN_CHECKS = Duration.ofSeconds(1);
     private static final Duration TIME_TO_CLOSE = Duration.ofSeconds(10);
 
     private final Identity identity;
@@ -69,20 +72,25 @@ final class TorEntrance implements Way.Entrance {
         } catch (TorProblem problem) {
             return problem.trouble();
         } catch (IOException | UnsupportedOperationException failed) {
-            return new Trouble(Trouble.Kind.FAILED, "Tor could not be started: " + IrohCall.reason(failed));
+            return new Trouble(Trouble.Kind.FAILED, "Tor could not be started: " + TorProblem.reason(failed));
         }
     }
 
     private Trouble serveUntilItEnds(TorProgram.Running tor, InetSocketAddress target) throws IOException, InterruptedException {
         byte[] key = keyForTor();
         try {
-            OnionAddress address = tor.control().addOnion(key, target, Deadline.in(TIME_TO_ADD_SERVICE, "Tor control reply timed out"));
+            OnionAddress address = tor.control().addOnion(key, target, TorDeadline.in(TIME_TO_ANSWER, "Tor control reply timed out"));
             if (!address.equals(OnionAddress.of(identity.peerId()))) throw TorProblem.failed("Tor reported a different onion service identity");
         } finally {
             Arrays.fill(key, (byte) 0);
         }
-        report.accept(new Readiness.Ready());
-        tor.process().waitFor();
+        long deadline = System.nanoTime() + TIME_TO_CONNECT.toNanos();
+        while (!tor.process().waitFor(PAUSE_BETWEEN_CHECKS)) {
+            if (tor.control().isConnected(TorDeadline.in(TIME_TO_ANSWER, "Tor control reply timed out")))
+                report.accept(new Readiness.Ready());
+            else if (System.nanoTime() - deadline > 0)
+                report.accept(new Readiness.TryingAgain(new Trouble(Trouble.Kind.TIMED_OUT, "Tor is not connected to its network")));
+        }
         return new Trouble(Trouble.Kind.FAILED, "Tor daemon exited");
     }
 

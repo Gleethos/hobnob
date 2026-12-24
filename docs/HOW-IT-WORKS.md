@@ -29,8 +29,11 @@ whom and how much, but not what.
 
 The name of the app's `Protocol` is the ALPN of the connection. A guest with another one is turned away during the handshake.
 
-A host has room for 16 guests on this way. It lets go of a guest that opens no stream for 30 seconds after it came, or
-for 10 minutes later on, as long as none of its streams is open.
+A host has room for 16 guests on this way. Further ones find no place, and come in on the slow way. When all places are taken,
+the host lets go of the guest that has been silent for the longest time, if that is 30 seconds without having used any stream, or 10 minutes since
+the last one. Otherwise nobody has to leave.
+
+The way in is `Ready` once the host is connected to one of the servers through which others find it. Hobnob checks that every 5 seconds.
 
 ## The slow way: Tor
 
@@ -43,7 +46,8 @@ listening only on this device. It commands it through its control port, with a c
 program ends when Hobnob is closed, and by itself when the app's process is gone.
 
 - A **host** runs it while it hosts, and has it make an onion service with port 80. If the program ends, it is started again after 10
-  seconds.
+  seconds. The way in is `Ready` once the program has a connection through the Tor network. It notices only after minutes when the device
+  goes offline, so the state may be wrong for that long.
 - A **guest** starts it only once the fast way has failed, and keeps it until Hobnob is closed.
 
 ### Where to get the program
@@ -62,9 +66,10 @@ guest's app → door → [ way ] → bridge → host's listener
 **The door** is a server socket on `127.0.0.1` of the guest's device. All programs on a device can connect to such a socket, so the
 door has a random password of 144 bits, which only the guest's app knows. The host hears nothing of a socket that does not begin with it. With an
 HTTP protocol, the password is the first part of the path. Hobnob takes it out of each request, so
-neither the host's web server nor its logs ever see it. Up to 16 sockets can be open at a time.
+neither the host's web server nor its logs see it. For the same reason it leaves out a client's offer to go on with HTTP/2 on the same
+socket. Up to 16 sockets of the app can be open at a time. Sockets that have not said the password yet do not count, and are closed after 5 seconds.
 
-**The bridge** opens a socket to the host's own listener for each stream, up to 32 at a time. For guests of the fast way,
+**The bridge** opens a socket to the host's own listener for each stream. For guests of the fast way,
 that socket comes from an address such as `127.1.0.1`, a different one for each guest, so a listener can tell them
 apart and, for example, lock one out after too many wrong passwords. Guests of the slow way are anonymous. They all
 come from `127.0.0.1`, and a host can give them a listener of their own.
@@ -79,8 +84,10 @@ come from `127.0.0.1`, and a host can give them a listener of their own.
 HTTP is sent as it is, so that Natter and oillamp, from which Hobnob was made, understand it in the versions that do not have Hobnob
 yet.
 
-With other protocols, each stream begins with the name of the protocol and a line feed. A host learns of a QUIC stream
-only when something comes through it, and with this it does even when the host is the one who speaks first. After that, each direction is a
+With other protocols, each stream begins with the name of the protocol and a line feed, first from the guest and then from the host. A
+host learns of a QUIC stream only when something comes through it, and with this it does even when the host's app is the one who speaks
+first. On the slow way, this is also how each side finds out whether the other speaks the same protocol: a guest is only `Connected` once the host has
+answered. A host waits 15 seconds for the greeting. After it, each direction is a
 sequence of frames: two bytes with a length, the higher one first, and then as many bytes. The length zero is the end of
 this direction. A stream that ends without it was cut off. Tor needs this too, as it cannot end one direction
 alone.
@@ -124,10 +131,11 @@ Hobnob was made from the code of these two, and does the same in the same order 
 | The guest's HTTP client must not use a socket twice                     | It may, as the password is taken out of every request                           |
 | After the fast way failed, up to a second went into closing it          | It is closed in the background while the slow way starts                        |
 | A lost connection showed when the next request failed                   | The state says `Lost` at once                                                   |
-| A guest without *new* streams for 10 minutes is dropped                 | Not while one of its streams is open                                            |
+| A guest that opens no stream for 30 seconds, or no *new* one for 10 minutes, is dropped | Only when a new guest needs its place, and never while one of its streams is open |
+| All guests of the fast way share 32 streams                             | Each guest has 32                                                               |
 | When the list of guests is full, any of them is forgotten               | The one that was not seen for the longest time                                  |
 | A first stream on the slow way that was not used is used however old it is | After 10 seconds a new one is made, as web servers close idle sockets           |
-| The host counts as ready when the fast way is open on its device        | Only when others can find it, about 3 seconds later. Guests who already can get in before |
+| A way in counts as ready when it is open on the device                  | Only when the device is connected to the servers through which others find it. The state says when the fast way loses that connection |
 | Failures go to a log                                                    | They are in the state                                                           |
 
 ## What is not there yet

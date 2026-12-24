@@ -62,8 +62,8 @@ class Being_The_Same_Peer_Again_Spec extends Specification {
 
     def 'An app that has an Ed25519 key pair of the JDK already uses it as its identity'() {
         reportInfo """
-            oillamp, for example, has kept such a key pair for each of its lamps since before there was Hobnob. The people who
-            scanned the QR code of a lamp should still reach it, so the same key pair has to make the same peer.
+            Such an app may have shown its public key to others before it used Hobnob, for example as a QR code. Whoever scanned
+            that should still reach it, so the same key pair has to make the same peer.
         """
         given: 'a key pair that the JDK made'
             KeyPair keys = KeyPairGenerator.getInstance('Ed25519').generateKeyPair()
@@ -113,6 +113,10 @@ class Being_The_Same_Peer_Again_Spec extends Specification {
     }
 
     def 'Nobody can change an identity or a peer id through the bytes it gave away'() {
+        reportInfo """
+            A careful app wipes the bytes of a secret once it does not need them any more, so that they do not stay in memory. The identity
+            that was made from them has to go on working.
+        """
         given: 'the bytes of a secret, and an identity that was made from them'
             byte[] secret = Identity.random().secret()
             var identity = Identity.ofSecret(secret)

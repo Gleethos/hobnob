@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 
 /** A host app's own web server, which knows some pages. */
@@ -14,6 +15,9 @@ class WebServer implements AutoCloseable {
 
     /** Each request, such as `POST /soup: More salt`, in their order. */
     final List<String> requests = new CopyOnWriteArrayList<>()
+
+    /** The names of the headers of all requests. */
+    final Set<String> headers = new CopyOnWriteArraySet<>()
 
     /** @param pages what to answer for each path */
     WebServer(Map<String, String> pages) {
@@ -26,6 +30,7 @@ class WebServer implements AutoCloseable {
     InetSocketAddress getAddress() { server.address }
 
     private void answer(HttpExchange exchange) {
+        headers.addAll(exchange.requestHeaders.keySet())
         var body = new String(exchange.requestBody.readAllBytes(), 'UTF-8')
         requests << "${exchange.requestMethod} ${exchange.requestURI}${body ? ": $body" : ''}".toString()
         var page = pages[exchange.requestURI.path]

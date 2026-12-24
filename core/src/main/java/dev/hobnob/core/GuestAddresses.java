@@ -2,8 +2,10 @@ package dev.hobnob.core;
 
 import dev.hobnob.api.PeerId;
 
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.UnknownHostException;
 import java.util.LinkedHashMap;
 
@@ -12,6 +14,9 @@ interface GuestAddresses {
 
     /// The address for the guest that calls itself `guest`.
     InetAddress of(PeerId guest);
+
+    /// Checks that this device has these addresses, as some systems have `127.0.0.1` alone.
+    default void requireUsable() throws IOException {}
 
     /// All guests come from `127.0.0.1`.
     static GuestAddresses allTheSame() { return _ -> ipv4(127, 0, 0, 1); }
@@ -37,6 +42,15 @@ interface GuestAddresses {
                 numbers.put(guest, number);
             }
             return ipv4(127, 1, number >>> 8, number & 0xff);
+        }
+
+        @Override public void requireUsable() throws IOException {
+            InetAddress first = ipv4(127, 1, 0, 1);
+            try (var _ = new ServerSocket(0, 1, first)) {
+                // Whoever can listen there can also open sockets from there.
+            } catch (IOException missing) {
+                throw new IOException("this system does not have the local addresses such as " + first.getHostAddress() + " that tell guests apart", missing);
+            }
         }
 
         private int nextFreeNumber() {

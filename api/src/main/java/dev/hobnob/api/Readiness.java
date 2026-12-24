@@ -6,11 +6,15 @@ public sealed interface Readiness {
     /// It is being set up.
     record Preparing() implements Readiness {}
 
-    /// It is set up. Whether others get through to it shows only when one does: the networks in between may
-    /// block it, and right after setting up the slow way, others may need up to a minute to find it.
+    /// It is set up, and connected to the servers that help others to find it. Whether somebody gets through shows only
+    /// when somebody does: the networks in between may still block it. On the slow way, others may need
+    /// up to a minute to find a host that has just become ready.
+    ///
+    /// When the device goes offline, the fast way becomes [TryingAgain] after about 15 seconds. The slow way notices
+    /// that late, or not at all.
     record Ready() implements Readiness {}
 
-    /// It could not be set up, for example because the device is offline, or it broke down. Hobnob goes on trying.
+    /// It does not work now, for example because the device is offline. Hobnob goes on trying, and the app has nothing to do.
     record TryingAgain(Trouble why) implements Readiness {}
 
     /// It cannot be used on this device, and Hobnob does not try again.

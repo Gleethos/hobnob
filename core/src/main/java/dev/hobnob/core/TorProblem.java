@@ -18,5 +18,10 @@ final class TorProblem extends IOException {
 
     static TorProblem timedOut(String details) { return new TorProblem(Trouble.Kind.TIMED_OUT, details); }
 
+    static String reason(Exception failed) {
+        String message = failed.getMessage();
+        return message == null || message.isBlank() ? failed.getClass().getSimpleName() : message;
+    }
+
     Trouble trouble() { return trouble; }
 }

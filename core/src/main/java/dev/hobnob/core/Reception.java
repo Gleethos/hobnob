@@ -2,58 +2,41 @@ package dev.hobnob.core;
 
 import dev.hobnob.api.Hosting;
 import dev.hobnob.api.Listeners;
-import dev.hobnob.api.Readiness;
 import org.jspecify.annotations.Nullable;
 
 import java.util.function.BiConsumer;
+import java.util.function.UnaryOperator;
 
-/// The time from [dev.hobnob.api.Command.StartHosting] until the hosting ends: both ways in, and how they are.
+/// The time from [dev.hobnob.api.Command.StartHosting] until the hosting ends, with both ways in.
 final class Reception {
 
     private final Listeners listeners;
-    private final BiConsumer<Reception, Hosting.On> report;
-    private final Object readinessLock = new Object();
-    private Hosting.On hosting; // Guarded by the readiness lock.
+    private final BiConsumer<Reception, UnaryOperator<Hosting.On>> report;
     private State state = new State.New(); // Guarded by this.
 
     private sealed interface State {
         record New() implements State {}
-        record Open(Way.Entrance fastWay, Way.Entrance slowWay) implements State {}
+        record Open(Transport.Entrance fastWay, Transport.Entrance slowWay) implements State {}
         record Closed() implements State {}
     }
 
-    /// @param report hears each time that one of the ways in changes, one call at a time
-    Reception(Listeners listeners, BiConsumer<Reception, Hosting.On> report) {
+    /// @param report hears each time that one of the ways in changes, and how that changes the [Hosting.On]
+    Reception(Listeners listeners, BiConsumer<Reception, UnaryOperator<Hosting.On>> report) {
         this.listeners = listeners;
         this.report = report;
-        this.hosting = new Hosting.On(listeners, new Readiness.Preparing(), new Readiness.Preparing());
-    }
-
-    /// How it is now.
-    Hosting.On hosting() {
-        synchronized (readinessLock) {
-            return hosting;
-        }
     }
 
     /// Opens both ways in, but only after `before` is closed, as both are under the same identity. Does
     /// nothing when this was closed already.
-    void openAfter(@Nullable Reception before, Ways ways) {
+    void openAfter(@Nullable Reception before, Transports transports) {
         if (before != null) before.close();
         synchronized (this) {
             if (!(state instanceof State.New)) return;
             state = new State.Open(
-                    ways.fast().letGuestsIn(listeners.recognizable(),
-                            readiness -> tell(readiness, true)),
-                    ways.slow().letGuestsIn(listeners.anonymous(),
-                            readiness -> tell(readiness, false)));
-        }
-    }
-
-    private void tell(Readiness readiness, boolean isFastWay) {
-        synchronized (readinessLock) {
-            hosting = isFastWay ? new Hosting.On(listeners, readiness, hosting.slowWay()) : new Hosting.On(listeners, hosting.fastWay(), readiness);
-            report.accept(this, hosting);
+                    transports.fast().letGuestsIn(listeners.fastWay(),
+                            readiness -> report.accept(this, now -> new Hosting.On(now.listeners(), readiness, now.slowWay()))),
+                    transports.slow().letGuestsIn(listeners.slowWay(),
+                            readiness -> report.accept(this, now -> new Hosting.On(now.listeners(), now.fastWay(), readiness))));
         }
     }
 

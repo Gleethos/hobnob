@@ -9,7 +9,7 @@ import dev.hobnob.api.Listeners
 import dev.hobnob.api.LocalDoor
 import dev.hobnob.api.Network.Obstacle
 import dev.hobnob.api.Patience
-import dev.hobnob.api.Speed
+import dev.hobnob.api.Way
 import spock.lang.Narrative
 import spock.lang.Subject
 import spock.lang.Title
@@ -170,7 +170,7 @@ class Ending_A_Connection_Spec extends HobnobSpecification {
             var veryPatient = new Patience(Duration.ofMinutes(1), Duration.ofMinutes(1))
             var guest = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED), veryPatient)
             guest.tell(new Command.Connect(host.state().self()))
-            assert guest.state().connectionTo(host.state().self()).get() == new Connection.Connecting(Speed.FAST)
+            assert guest.state().connectionTo(host.state().self()).get() == new Connection.Connecting(Way.FAST)
 
         when: 'the app tells it to disconnect, and closes it'
             guest.tell(new Command.Disconnect(host.state().self()))

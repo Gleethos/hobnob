@@ -22,15 +22,15 @@ final class TorSocks {
     private static final int MILLIS_BETWEEN_CHECKS = 100;
 
     private final Socket socket;
-    private final Deadline deadline;
+    private final TorDeadline deadline;
 
-    private TorSocks(Socket socket, Deadline deadline) {
+    private TorSocks(Socket socket, TorDeadline deadline) {
         this.socket = socket;
         this.deadline = deadline;
     }
 
     /// A socket that leads to `host`, or to the reason why there is none.
-    static Socket connect(int socksPort, OnionAddress host, Deadline deadline) throws IOException, InterruptedException {
+    static Socket connect(int socksPort, OnionAddress host, TorDeadline deadline) throws IOException, InterruptedException {
         var socket = new Socket(Proxy.NO_PROXY);
         try {
             socket.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), socksPort), deadline.millisLeft());

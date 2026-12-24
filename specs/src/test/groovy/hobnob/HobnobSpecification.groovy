@@ -13,6 +13,7 @@ import dev.hobnob.api.PeerId
 import dev.hobnob.api.Protocol
 import dev.hobnob.api.Readiness
 import dev.hobnob.api.Settings
+import dev.hobnob.api.Way
 import dev.hobnob.core.HobnobCore
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -55,12 +56,13 @@ abstract class HobnobSpecification extends Specification {
 
     Hobnob open(Settings settings) { closedLater(HobnobCore.open(settings)) }
 
-    /** Tells `peer` to host, and waits until both ways in are ready. */
-    void startHosting(Hobnob peer, Listeners listeners) {
+    /** Tells `peer` to host, and waits until guests get in on each of `ways`. */
+    void startHosting(Hobnob peer, Listeners listeners, List<Way> ways = Way.values()) {
         peer.tell(new Command.StartHosting(listeners))
         soon.eventually {
-            assert (peer.state().hosting() as Hosting.On).fastWay() == new Readiness.Ready()
-            assert (peer.state().hosting() as Hosting.On).slowWay() == new Readiness.Ready()
+            var hosting = peer.state().hosting() as Hosting.On
+            assert !(Way.FAST in ways) || hosting.fastWay() == new Readiness.Ready()
+            assert !(Way.SLOW in ways) || hosting.slowWay() == new Readiness.Ready()
         }
     }
 
@@ -86,6 +88,17 @@ abstract class HobnobSpecification extends Specification {
 
     /** What comes out of `socket` until the other side sends no more. */
     static String readAll(Socket socket) { new String(socket.inputStream.readAllBytes(), 'UTF-8') }
+
+    /** What comes out of `socket` until it ends, also when it is cut off. */
+    static String readUntilItEnds(Socket socket) {
+        var read = new StringBuilder()
+        try {
+            for (int next; (next = socket.inputStream.read()) >= 0; ) read.append(next as char)
+        } catch (SocketTimeoutException stillOpen) {
+            throw new AssertionError('the socket is still open' as Object, stillOpen)
+        } catch (IOException ignored) { /* It was cut off, which is an end too. */ }
+        return read
+    }
 
     static void say(Socket socket, String text) {
         socket.outputStream.write(text.getBytes('UTF-8'))

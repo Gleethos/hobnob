@@ -8,29 +8,23 @@ import dev.hobnob.api.Identity;
 import dev.hobnob.api.PeerId;
 import dev.hobnob.api.Readiness;
 import dev.hobnob.api.Trouble;
-import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.Objects;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /// Lets guests in through Iroh: an endpoint under the host's identity, that is opened again when it fails.
-final class IrohEntrance implements Way.Entrance {
+final class IrohEntrance implements Transport.Entrance {
 
-    private static final int GUESTS = 16;
     private static final Duration TIME_TO_OPEN = Duration.ofSeconds(3);
     private static final Duration TIME_TO_BE_FINDABLE = Duration.ofSeconds(10);
+    private static final Duration PAUSE_BETWEEN_CHECKS = Duration.ofSeconds(5);
     private static final Duration PAUSE_AFTER_FAILURE = Duration.ofSeconds(5);
     private static final Duration TIME_FOR_HANDSHAKE = Duration.ofSeconds(5);
-    private static final Duration TIME_FOR_FIRST_STREAM = Duration.ofSeconds(30);
-    private static final Duration TIME_WITHOUT_STREAMS = Duration.ofMinutes(10);
     private static final Duration TIME_TO_CLOSE = Duration.ofSeconds(5);
 
     private final Identity identity;
@@ -39,8 +33,7 @@ final class IrohEntrance implements Way.Entrance {
     private final Background background;
     private final Consumer<Readiness> report;
     private final ListenerBridge bridge;
-    private final Semaphore freeForGuests = new Semaphore(GUESTS);
-    private final Set<Connection> guests = ConcurrentHashMap.newKeySet();
+    private final GuestPlaces places = new GuestPlaces();
     private final Thread keeper;
 
     IrohEntrance(Identity identity, IrohEndpoints endpoints, InetSocketAddress listener, GuestAddresses guestAddresses,
@@ -56,12 +49,15 @@ final class IrohEntrance implements Way.Entrance {
 
     private void keepOpen() {
         try {
+            guestAddresses.requireUsable();
             while (true) {
                 report.accept(new Readiness.TryingAgain(openUntilItFails()));
                 Thread.sleep(PAUSE_AFTER_FAILURE);
             }
         } catch (InterruptedException closing) {
             Thread.currentThread().interrupt();
+        } catch (IOException noAddresses) {
+            report.accept(new Readiness.Unavailable(new Trouble(Trouble.Kind.UNAVAILABLE, IrohCall.reason(noAddresses))));
         } catch (LinkageError missing) {
             report.accept(new Readiness.Unavailable(new Trouble(Trouble.Kind.UNAVAILABLE, "Iroh unavailable: " + IrohCall.reason(missing))));
         }
@@ -75,7 +71,7 @@ final class IrohEntrance implements Way.Entrance {
             endpoint = endpoints.open(identity.secret(), TIME_TO_OPEN);
             announcement = endpoints.world().announce(identity.peerId(), endpoint.boundSockets());
             Endpoint opened = endpoint;
-            reporter = background.start("iroh-readiness", () -> reportWhenFindable(opened));
+            reporter = background.start("iroh-readiness", () -> reportWhetherFindable(opened));
             acceptGuests(endpoint);
             return new Trouble(Trouble.Kind.FAILED, "Iroh stopped accepting");
         } catch (InterruptedException closing) {
@@ -91,53 +87,49 @@ final class IrohEntrance implements Way.Entrance {
             }
             Closing.quietly(announcement);
             if (endpoint != null) IrohEndpoints.close(endpoint);
-            guests.forEach(Closing::quietly);
+            places.close();
         }
     }
 
-    /// Guests that know the host's address already get in before that.
-    private void reportWhenFindable(Endpoint endpoint) {
-        while (true) {
-            try {
-                endpoints.world().awaitFindable(endpoint, TIME_TO_BE_FINDABLE);
-                report.accept(new Readiness.Ready());
-                return;
-            } catch (TimeoutException offline) {
-                report.accept(new Readiness.TryingAgain(new Trouble(Trouble.Kind.TIMED_OUT, "Iroh reached none of its servers yet")));
-            } catch (InterruptedException closing) {
-                Thread.currentThread().interrupt();
-                return;
-            } catch (Exception broken) {
-                // Then accepting guests fails too, and that is reported.
-                return;
+    /// Guests that know where the host is get in also before others can find it.
+    private void reportWhetherFindable(Endpoint endpoint) {
+        try {
+            while (true) {
+                try {
+                    endpoints.world().awaitFindable(endpoint, TIME_TO_BE_FINDABLE);
+                    report.accept(new Readiness.Ready());
+                } catch (TimeoutException offline) {
+                    report.accept(new Readiness.TryingAgain(new Trouble(Trouble.Kind.TIMED_OUT, "Iroh reaches none of its servers")));
+                }
+                Thread.sleep(PAUSE_BETWEEN_CHECKS);
             }
+        } catch (InterruptedException closing) {
+            Thread.currentThread().interrupt();
+        } catch (Exception broken) {
+            // Then accepting guests fails too, and that is reported.
         }
     }
 
     private void acceptGuests(Endpoint endpoint) throws Exception {
         for (Incoming guest; (guest = IrohCall.<Incoming>await(endpoint::acceptNext)) != null; ) {
             Incoming incoming = guest;
-            if (freeForGuests.tryAcquire()) background.start("guest", () -> {
+            GuestPlaces.Place place = places.take();
+            if (place == null) Closing.quietly(incoming);
+            else background.start("guest", () -> {
                 try {
-                    receive(incoming);
+                    receive(incoming, place);
                 } finally {
-                    freeForGuests.release();
+                    place.leave();
                 }
             });
-            else Closing.quietly(incoming);
         }
     }
 
-    private void receive(Incoming incoming) {
+    private void receive(Incoming incoming, GuestPlaces.Place place) {
         try (incoming;
              var accepting = Objects.requireNonNull(IrohCall.await(incoming::accept, TIME_FOR_HANDSHAKE));
              var guest = Objects.requireNonNull(IrohCall.await(accepting::connect, TIME_FOR_HANDSHAKE))) {
-            guests.add(guest);
-            try {
-                acceptStreams(guest, addressOf(guest));
-            } finally {
-                guests.remove(guest);
-            }
+            if (place.seat(guest)) acceptStreams(guest, place, addressOf(guest));
         } catch (InterruptedException closing) {
             Thread.currentThread().interrupt();
         } catch (Exception ended) {
@@ -151,29 +143,12 @@ final class IrohEntrance implements Way.Entrance {
         }
     }
 
-    /// Lets go of a guest that opens no stream for long, as there is room for only a few. It stays for as long
-    /// as one of its streams is open.
-    private void acceptStreams(Connection guest, InetAddress from) throws Exception {
-        var open = new AtomicInteger();
-        Duration idleTime = TIME_FOR_FIRST_STREAM;
-        IrohCall<BiStream> next = IrohCall.start(guest::acceptBi);
-        try {
-            while (true) {
-                @Nullable BiStream stream;
-                try {
-                    stream = next.await(idleTime);
-                } catch (TimeoutException idle) {
-                    if (open.get() > 0) continue;
-                    return;
-                }
-                if (stream == null) return;
-                open.incrementAndGet();
-                bridge.bring(new IrohStream(stream), from, open::decrementAndGet);
-                idleTime = TIME_WITHOUT_STREAMS;
-                next = IrohCall.start(guest::acceptBi);
-            }
-        } finally {
-            next.abandon();
+    /// Goes on until the guest leaves, or has to.
+    private void acceptStreams(Connection guest, GuestPlaces.Place place, InetAddress from) throws Exception {
+        for (BiStream next; (next = IrohCall.<BiStream>await(guest::acceptBi)) != null; ) {
+            var stream = new IrohStream(next);
+            if (place.streamBegins()) bridge.bring(stream, from, place::streamEnds);
+            else stream.close();
         }
     }
 

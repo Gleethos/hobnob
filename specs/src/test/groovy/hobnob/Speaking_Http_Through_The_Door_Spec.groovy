@@ -18,8 +18,8 @@ With an HTTP protocol, a guest's app gets a web address, and gives it to the HTT
 address has the password of the door in its path. The web server of the host must not see that, as it would not know such a
 path. So Hobnob takes it out of each request.
 
-That is all it changes. These scenarios show that the rest gets through as it is, in all the forms that HTTP/1.1
-has for sending something.
+Almost everything else gets through as it is, in all the forms that HTTP/1.1 has for sending something. The one
+exception is the offer to go on with HTTP/2, which Hobnob leaves out.
 ''')
 @Subject(LocalDoor.Http)
 class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
@@ -111,8 +111,9 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
 
     def 'The HTTP client of the JDK works with the door without any settings'() {
         reportInfo """
-            `java.net.http.HttpClient` keeps its sockets, and asks in the first request on each whether the server speaks HTTP/2. The web server
-            here does not, and does not answer that, so both go on with HTTP/1.1.
+            `java.net.http.HttpClient` keeps its sockets for the next request, and offers in the first one on each to go on with HTTP/2.
+            Hobnob leaves that offer out, as the password of the door would get through to the host otherwise. So both go on with
+            HTTP/1.1, whether the web server knows HTTP/2 or not.
         """
         given: 'the client as the JDK makes it'
             var client = closedLater(HttpClient.newHttpClient())
@@ -123,6 +124,9 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
         expect: 'that it gets one page after the other'
             ['soup', 'cake', 'soup', '.'].collect(get) == ['Boil the water first.', 'Beat the eggs.', 'Boil the water first.', 'All recipes']
             recipes.requests == ['GET /soup', 'GET /cake', 'GET /soup', 'GET /']
+
+        and: 'that the web server was never offered HTTP/2'
+            !recipes.headers.any { it.equalsIgnoreCase('Upgrade') || it.equalsIgnoreCase('HTTP2-Settings') }
     }
 
     def 'A path keeps its question mark, its escapes and everything else that is in it'() {
@@ -161,6 +165,26 @@ class Speaking_Http_Through_The_Door_Spec extends HobnobSpecification {
 
         then: 'they come back unchanged after the answer of the server'
             readAll(socket).endsWith('\r\n\r\n\u0001\u0002 not a request\r\n\r\n GET /')
+    }
+
+    def 'When the host declines WebSocket, the client goes on with ordinary requests'() {
+        reportInfo """
+            A web server that has no WebSocket at an address answers with an error, and the client may use the same
+            socket for its next request. Hobnob recognizes that by the password in it, and takes that out as always.
+        """
+        given: 'an app with one socket to the port of the door'
+            var socket = closedLater(new Socket(base.host, base.port))
+            socket.soTimeout = 10_000
+
+        when: 'it asks for WebSocket at an address with an ordinary page, reads the answer, and then asks for another page'
+            say(socket, "GET ${base.path}soup HTTP/1.1\r\nHost: door\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+            var answer = ''
+            while (!answer.endsWith('Boil the water first.')) answer += socket.inputStream.read() as char
+            say(socket, "GET ${base.path}cake HTTP/1.1\r\nHost: door\r\nConnection: close\r\n\r\n")
+
+        then: 'the web server got both requests without the password'
+            readAll(socket).endsWith('Beat the eggs.')
+            recipes.requests == ['GET /soup', 'GET /cake']
     }
 
     def 'A later request on a socket that does not have the password ends the socket'() {

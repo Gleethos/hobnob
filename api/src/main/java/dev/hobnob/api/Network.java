@@ -12,9 +12,9 @@ public sealed interface Network {
 
     /// Something that gets in the way in a [Network], for trying out how an app copes with it.
     enum Obstacle {
-        /// What this peer sends and offers on the [fast way][Speed#FAST] gets lost.
+        /// The [fast way][Way#FAST] does not work for this peer: nothing it sends there arrives, and nobody finds it there.
         FAST_WAY_BLOCKED,
-        /// What this peer sends and offers on the [slow way][Speed#SLOW] gets lost.
+        /// The [slow way][Way#SLOW] does not work for this peer: nothing it sends there arrives, and nobody finds it there.
         SLOW_WAY_BLOCKED
     }
 
@@ -29,7 +29,7 @@ public sealed interface Network {
     /// stand-in here, which is as fast as the fast one, and needs no [program][Settings#slowWayProgram()].
     ///
     /// A host leaves a note about how to find it on the notice board, one for each way: a text file whose name
-    /// begins with the host's [PeerId], with a local address such as `127.0.0.1:40123` in each line. So a test
+    /// begins with the host's [PeerId], with a local address such as `127.0.0.1:40123` in each line, at which it takes packets of UDP. So a test
     /// can also put something in between, and see that it learns nothing.
     ///
     /// @param noticeBoard a directory, which is made when it is not there. Peers with the same one are in the

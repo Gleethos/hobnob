@@ -23,7 +23,7 @@ final class TorControl implements AutoCloseable {
 
     private final Socket socket;
 
-    TorControl(InetSocketAddress address, Deadline deadline) throws IOException {
+    TorControl(InetSocketAddress address, TorDeadline deadline) throws IOException {
         socket = new Socket(Proxy.NO_PROXY);
         try {
             socket.connect(address, deadline.millisLeft());
@@ -34,7 +34,7 @@ final class TorControl implements AutoCloseable {
     }
 
     /// Proves with the content of a file that only this user can read that the commands come from this user.
-    void authenticate(byte[] cookie, Deadline deadline) throws IOException, InterruptedException {
+    void authenticate(byte[] cookie, TorDeadline deadline) throws IOException, InterruptedException {
         byte[] hex = HexFormat.of().formatHex(cookie).getBytes(StandardCharsets.US_ASCII);
         try {
             send("AUTHENTICATE ", hex, "");
@@ -45,13 +45,13 @@ final class TorControl implements AutoCloseable {
     }
 
     /// Has the program end when this connection does, also when this Java ends without a goodbye.
-    void takeOwnership(Deadline deadline) throws IOException, InterruptedException {
+    void takeOwnership(TorDeadline deadline) throws IOException, InterruptedException {
         send("TAKEOWNERSHIP");
         requireOk(deadline);
     }
 
     /// The local port at which the program takes connections to other peers.
-    int socksPort(Deadline deadline) throws IOException, InterruptedException {
+    int socksPort(TorDeadline deadline) throws IOException, InterruptedException {
         send("GETINFO net/listeners/socks");
         Matcher answer = SOCKS_LISTENER.matcher(readLine(deadline));
         requireOk(deadline);
@@ -59,12 +59,20 @@ final class TorControl implements AutoCloseable {
         return Integer.parseInt(answer.group(1));
     }
 
+    /// Whether the program has a connection through its network. After the device went offline, this may
+    /// still be true for minutes.
+    boolean isConnected(TorDeadline deadline) throws IOException, InterruptedException {
+        send("GETINFO status/circuit-established");
+        String answer = readLine(deadline);
+        requireOk(deadline);
+        return answer.equals("250-status/circuit-established=1");
+    }
+
     /// Lets others reach `listener` under the onion address of `key`, until this is closed.
     ///
     /// @param key in Tor's way of writing it
-    OnionAddress addOnion(byte[] key, InetSocketAddress listener, Deadline deadline) throws IOException, InterruptedException {
-        String host = listener.getAddress().getHostAddress();
-        String target = (host.contains(":") ? "[" + host + "]" : host) + ":" + listener.getPort();
+    OnionAddress addOnion(byte[] key, InetSocketAddress listener, TorDeadline deadline) throws IOException, InterruptedException {
+        String target = listener.getAddress().getHostAddress() + ":" + listener.getPort();
         send("ADD_ONION ED25519-V3:", key, " Flags=DiscardPK Port=" + TorSocks.PORT + "," + target);
         Matcher answer = SERVICE_ID.matcher(readLine(deadline));
         if (!answer.matches()) throw TorProblem.failed("Tor refused to add the onion service");
@@ -83,11 +91,11 @@ final class TorControl implements AutoCloseable {
         output.flush();
     }
 
-    private void requireOk(Deadline deadline) throws IOException, InterruptedException {
+    private void requireOk(TorDeadline deadline) throws IOException, InterruptedException {
         if (!readLine(deadline).equals("250 OK")) throw TorProblem.failed("Tor refused a control command");
     }
 
-    private String readLine(Deadline deadline) throws IOException, InterruptedException {
+    private String readLine(TorDeadline deadline) throws IOException, InterruptedException {
         var input = socket.getInputStream();
         var line = new ByteArrayOutputStream();
         while (line.size() <= MOST_BYTES_IN_LINE) {

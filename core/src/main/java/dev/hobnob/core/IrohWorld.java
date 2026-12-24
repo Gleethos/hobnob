@@ -23,9 +23,9 @@ sealed interface IrohWorld {
     /// Lets others find the endpoint of `host`, which listens at `addresses`, until the result is closed.
     AutoCloseable announce(PeerId host, List<String> addresses) throws IOException;
 
-    /// Waits until others can find `endpoint`, which was [announced][#announce] before, but not longer than `atMost`.
+    /// Returns once others can find `endpoint`, which was [announced][#announce] before. That is at once when they already can.
     ///
-    /// @throws TimeoutException if they cannot yet
+    /// @throws TimeoutException if they still cannot after `atMost`
     void awaitFindable(Endpoint endpoint, Duration atMost) throws Exception;
 
     /// Iroh's public servers help the endpoints to find each other, and pass on what they send, encrypted,
@@ -56,7 +56,7 @@ sealed interface IrohWorld {
         @Override public void awaitFindable(Endpoint endpoint, Duration atMost) {}
     }
 
-    /// Whatever is sent gets lost, as behind a firewall, and nobody hears of an endpoint. The endpoint does not notice.
+    /// Whatever is sent gets lost, as behind a firewall, and nobody finds an endpoint.
     record Blocked() implements IrohWorld {
         // The port for "discard", which answers nothing.
         private static final String NOWHERE = "127.0.0.1:9";
@@ -64,7 +64,11 @@ sealed interface IrohWorld {
         @Override public void prepare(EndpointBuilder builder) throws IrohException { bindToThisDevice(builder); }
         @Override public List<String> addressesOf(PeerId host) { return List.of(NOWHERE); }
         @Override public AutoCloseable announce(PeerId host, List<String> addresses) { return () -> {}; }
-        @Override public void awaitFindable(Endpoint endpoint, Duration atMost) {}
+
+        @Override public void awaitFindable(Endpoint endpoint, Duration atMost) throws Exception {
+            Thread.sleep(atMost);
+            throw new TimeoutException();
+        }
     }
 
     private static void bindToThisDevice(EndpointBuilder builder) throws IrohException {

@@ -16,6 +16,7 @@ import dev.hobnob.api.Settings
 import dev.hobnob.api.Trouble
 import spock.lang.Narrative
 import spock.lang.Requires
+import spock.lang.Rollup
 import spock.lang.Subject
 import spock.lang.Title
 
@@ -41,7 +42,7 @@ class Running_The_Slow_Ways_Program_Spec extends HobnobSpecification {
     def 'Without the program, an app has only the fast way, and the state says so'() {
         reportInfo """
             An app may not have the program for a certain kind of device. Then `Settings.slowWayProgram()` is empty. Hosting works
-            all the same, on the fast way. For the slow way the state says `Unavailable`, which means
+            all the same, but only on the fast way. For the slow way the state says `Unavailable`, which means
             that trying again makes no sense. A guest that cannot use the fast way learns the same.
         """
         given: 'a peer without the program'
@@ -50,11 +51,9 @@ class Running_The_Slow_Ways_Program_Spec extends HobnobSpecification {
         when: 'its app tells it to host'
             peer.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
 
-        then: 'the fast way in is set up, and the slow one is unavailable'
+        then: 'the slow way in is unavailable'
             soon.eventually {
-                var hosting = peer.state().hosting() as Hosting.On
-                assert hosting.fastWay() == new Readiness.Ready()
-                assert (hosting.slowWay() as Readiness.Unavailable).why().kind() == Trouble.Kind.UNAVAILABLE
+                assert ((peer.state().hosting() as Hosting.On).slowWay() as Readiness.Unavailable).why().kind() == Trouble.Kind.UNAVAILABLE
             }
 
         when: 'the app tells it to connect to somebody'
@@ -65,6 +64,7 @@ class Running_The_Slow_Ways_Program_Spec extends HobnobSpecification {
             connection.slowWay().kind() == Trouble.Kind.UNAVAILABLE
     }
 
+    @Rollup
     def 'A path that does not lead to a program is the same as having none'() {
         given: 'a file that is there, but cannot be run'
             var file = Files.writeString(noticeBoard.resolve('not-a-program'), 'hello')
@@ -99,10 +99,10 @@ class Running_The_Slow_Ways_Program_Spec extends HobnobSpecification {
             runningPrograms().empty
 
         when: 'its app tells it to host'
-            startHosting(peer, listeners)
+            peer.tell(new Command.StartHosting(listeners))
 
         then: 'the program runs'
-            runningPrograms().size() == 1
+            soon.eventually { assert runningPrograms().size() == 1 }
 
         when: 'the app tells it to stop'
             peer.tell(new Command.StopHosting())
@@ -123,20 +123,20 @@ class Running_The_Slow_Ways_Program_Spec extends HobnobSpecification {
         """
         given: 'a host with the program'
             var peer = open(Settings.of(Identity.random(), CHESS).withNetwork(OFFLINE).withSlowWayProgram(PROGRAM))
-            startHosting(peer, Listeners.at(closedLater(TcpServer.silent()).address))
+            peer.tell(new Command.StartHosting(Listeners.at(closedLater(TcpServer.silent()).address)))
+            soon.eventually { assert runningPrograms().size() == 1 }
             var first = runningPrograms().first()
+            // It says nothing about itself before it was given everything it needs, so this is not too early.
+            Thread.sleep(500)
 
         when: 'something ends the program'
             first.destroyForcibly()
 
-        then: 'the state says that Hobnob is trying again on the slow way, and the fast way is still ready'
+        then: 'the state says that Hobnob is trying again on the slow way'
             soon.eventually { assert (peer.state().hosting() as Hosting.On).slowWay() instanceof Readiness.TryingAgain }
-            (peer.state().hosting() as Hosting.On).fastWay() == new Readiness.Ready()
 
-        and: 'later the slow way is ready again, with another program'
-            soon.eventually { assert (peer.state().hosting() as Hosting.On).slowWay() == new Readiness.Ready() }
-            runningPrograms()*.pid() != [first.pid()]
-            runningPrograms().size() == 1
+        and: 'later another program runs'
+            soon.eventually { assert runningPrograms().size() == 1 && runningPrograms().first().pid() != first.pid() }
     }
 
     @Requires({ Files.isExecutable(Path.of(System.getProperty('hobnob.slowWayProgram'))) })

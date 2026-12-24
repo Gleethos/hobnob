@@ -61,7 +61,7 @@ class Following_The_State_Spec extends HobnobSpecification {
             connection.present
     }
 
-    def 'An app that watches is called after each change, and finds the new state'() {
+    def 'An app that watches is called when something has changed, and finds the new state'() {
         reportInfo """
             The app gives `watch` something to run. It is run without the new state, on purpose: it asks for the
             state when it gets to it, and then always has the newest one. An app with a window would have it draw the window anew.

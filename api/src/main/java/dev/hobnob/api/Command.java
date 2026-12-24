@@ -5,8 +5,8 @@ public sealed interface Command {
 
     /// Connect to the peer `host`, which has to be hosting.
     ///
-    /// Hobnob tries the [fast way][Speed#FAST] first, for as long as its [Patience] says, and the
-    /// [slow way][Speed#SLOW] only after the fast one failed. How it goes is in
+    /// Hobnob tries the [fast way][Way#FAST] first, for as long as its [Patience] says, and the
+    /// [slow way][Way#SLOW] only after the fast one failed. How it goes is in
     /// [HobnobState#connectionTo].
     ///
     /// While there is a connection, or one is being made, this does nothing. When the last one is
@@ -25,6 +25,13 @@ public sealed interface Command {
     /// Hobnob goes on with this until it is told otherwise: when a way does not work, for example
     /// because the device is offline, it tries again every few seconds. How it goes is in
     /// [HobnobState#hosting()].
+    ///
+    /// On the fast way there is room for 16 guests at a time. Further ones come in on the slow way. A guest that uses no
+    /// stream may stay, as a person may be about to click on something, but when somebody else needs the place, it is let go: after 30
+    /// seconds if it never used one, and after 10 minutes otherwise. Its connection is then [Connection.Lost].
+    ///
+    /// Only one peer at a time can host with the same [Identity], on all devices together. With two, a guest gets
+    /// to either of them.
     ///
     /// This does nothing when Hobnob already hosts with the same `listeners`. When it hosts with
     /// others, it stops doing that first, and the guests that are connected have to connect again.

@@ -8,13 +8,14 @@ import dev.hobnob.api.Listeners
 import dev.hobnob.api.LocalDoor
 import dev.hobnob.api.Network.Obstacle
 import dev.hobnob.api.PeerId
-import dev.hobnob.api.Speed
+import dev.hobnob.api.Way
 import dev.hobnob.api.Trouble
 import spock.lang.Narrative
 import spock.lang.Subject
 import spock.lang.Title
 
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 @Title('Falling back to the slow way')
 @Narrative('''
@@ -38,7 +39,7 @@ class Falling_Back_To_The_Slow_Way_Spec extends HobnobSpecification {
             Ben sits in a hotel, whose network drops what the fast way sends. For Ben this only means that it takes a
             little longer: after the time that `Patience` has for the fast way, 3 seconds usually, Hobnob
             tries the slow way. The door it leads to works like any other. That it is slow is in
-            `Connected.speed()`.
+            `Connected.way()`.
         """
         given: 'a host that can be reached on both ways'
             var host = open(Identity.random(), CHESS)
@@ -51,7 +52,7 @@ class Falling_Back_To_The_Slow_Way_Spec extends HobnobSpecification {
 
         then: 'it is connected, on the slow way'
             connection instanceof Connection.Connected
-            (connection as Connection.Connected).speed() == Speed.SLOW
+            (connection as Connection.Connected).way() == Way.SLOW
 
         when: 'its app opens a socket through the door and says something'
             var socket = enter((connection as Connection.Connected).door() as LocalDoor.Bytes)
@@ -68,18 +69,18 @@ class Falling_Back_To_The_Slow_Way_Spec extends HobnobSpecification {
         """
         given: 'a host in a network that blocks the fast way'
             var host = open(Identity.random(), CHESS, thisDevice.with(Obstacle.FAST_WAY_BLOCKED))
-            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
+            startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address), [Way.SLOW])
         and: 'a guest without obstacles'
             var guest = open(Identity.random(), CHESS)
 
         expect: 'that the guest is connected, on the slow way'
-            (connect(guest, host.state().self()) as Connection.Connected).speed() == Speed.SLOW
+            (connect(guest, host.state().self()) as Connection.Connected).way() == Way.SLOW
     }
 
     def 'The state says which way Hobnob is trying, so that an app can ask for patience'() {
         reportInfo """
             On the slow way, a person may wait for most of a minute. An app that shows only a spinner for so long looks
-            broken. So `Connecting` has the way that is being tried, and with `Speed.SLOW` in it, an app can write
+            broken. So `Connecting` has the way that is being tried, and with `Way.SLOW` in it, an app can write
             something like "This network makes it difficult. Trying another way...".
         """
         given: 'a host, and a guest in a network that blocks the fast way'
@@ -95,24 +96,33 @@ class Falling_Back_To_The_Slow_Way_Spec extends HobnobSpecification {
 
         then: 'the app saw that it tried the fast way, then the slow way, and then that it is connected'
             soon.eventually { assert seen.size() == 3 }
-            seen[0] == new Connection.Connecting(Speed.FAST)
-            seen[1] == new Connection.Connecting(Speed.SLOW)
+            seen[0] == new Connection.Connecting(Way.FAST)
+            seen[1] == new Connection.Connecting(Way.SLOW)
             seen[2] instanceof Connection.Connected
     }
 
     def 'The slow way is left alone as long as the fast one works'() {
         reportInfo """
             The slow way costs battery, data and time, which matters on a phone. So Hobnob does not try both at once,
-            to take whichever is first, but only starts with the slow way when the fast one has failed. Here the slow way
-            is even blocked, and nobody notices.
+            to take whichever is first, but only starts with the slow way when the fast one has failed.
         """
-        given: 'a host and a guest whose networks both block the slow way'
-            var host = open(Identity.random(), CHESS, thisDevice.with(Obstacle.SLOW_WAY_BLOCKED))
+        given: 'a host that can be reached on both ways, and a guest without obstacles'
+            var host = open(Identity.random(), CHESS)
             startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
-            var guest = open(Identity.random(), CHESS, thisDevice.with(Obstacle.SLOW_WAY_BLOCKED))
+            var guest = open(Identity.random(), CHESS)
+        and: 'an app that writes down each connection that it sees in the state of the guest'
+            var seen = new CopyOnWriteArrayList<Connection>()
+            guest.watch { guest.state().connectionTo(host.state().self()).ifPresent { seen.addIfAbsent(it) } }
 
-        expect: 'that the guest is connected, on the fast way'
-            (connect(guest, host.state().self()) as Connection.Connected).speed() == Speed.FAST
+        when: 'the guest connects'
+            var connection = connect(guest, host.state().self()) as Connection.Connected
+
+        then: 'it is connected, on the fast way'
+            connection.way() == Way.FAST
+
+        and: 'the app never saw that it was trying the slow way'
+            soon.eventually { assert seen.contains(connection) }
+            !seen.contains(new Connection.Connecting(Way.SLOW))
     }
 
     def 'When neither way works, the state says why, for each of the two'() {
@@ -163,14 +173,20 @@ class Falling_Back_To_The_Slow_Way_Spec extends HobnobSpecification {
         given: 'a guest that did not reach Ada, as she does not host yet'
             var ada = Identity.random()
             var guest = open(Identity.random(), CHESS)
-            connect(guest, ada.peerId()) instanceof Connection.Unreachable
+            var before = connect(guest, ada.peerId())
+            assert before instanceof Connection.Unreachable
+        and: 'an app that notes when the state of the guest changes'
+            var changes = new AtomicInteger()
+            guest.watch { changes.incrementAndGet() }
 
-        when: 'Ada starts hosting'
+        when: 'Ada starts hosting, and two seconds go by'
             var host = open(ada, CHESS)
             startHosting(host, Listeners.at(closedLater(TcpServer.shouting()).address))
+            Thread.sleep(2_000)
 
-        then: 'nothing changes for the guest'
-            guest.state().connectionTo(ada.peerId()).get() instanceof Connection.Unreachable
+        then: 'nothing has changed for the guest'
+            guest.state().connectionTo(ada.peerId()).get() == before
+            changes.get() == 0
 
         when: 'the app of the guest tells it to connect once more'
             guest.tell(new Command.Connect(ada.peerId()))

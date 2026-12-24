@@ -6,7 +6,7 @@ import java.time.Duration;
 ///
 /// @param fastWay how long to wait for an answer on the fast way, before trying the slow one
 /// @param slowWay how long to wait for an answer on the slow way, before the host is [Connection.Unreachable].
-///                Starting the slow way takes up to 5 seconds more
+///                Starting the slow way takes up to 7 seconds more
 /// @throws IllegalArgumentException when one of them is not more than zero, or is more than a day
 public record Patience(Duration fastWay, Duration slowWay) {
 

@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 /// One technology that gets bytes from one device to another. A [dev.hobnob.api.Hobnob] has two: a fast
 /// one, and a slow one for when the fast one fails. Everything that is special about a technology is
 /// behind this interface, so that another one can take its place.
-interface Way extends AutoCloseable {
+interface Transport extends AutoCloseable {
 
     /// Connects to `host`. Takes as long as the settings' patience says, and tries once.
     Link reach(PeerId host) throws CannotReach, InterruptedException;

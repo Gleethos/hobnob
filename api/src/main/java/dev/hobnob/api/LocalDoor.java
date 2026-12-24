@@ -17,15 +17,15 @@ public sealed interface LocalDoor {
     /// The door for a protocol that is [HTTP][Protocol.Traffic#HTTP].
     ///
     /// Any client for HTTP/1.1 and for WebSocket can use it, also one that sends several requests on one
-    /// socket. Hobnob takes the secret out of the path of each request, and changes nothing else. So
-    /// the host sees the port of the door in the header `Host`, and a link in a page that begins with `/` does
-    /// not lead through the door.
+    /// socket. Hobnob takes the secret out of the path of each request, and an offer to go on with HTTP/2 out of its
+    /// headers, and changes nothing else. So the host sees the port of the door in the header `Host`, and a link in a page
+    /// that begins with `/` does not lead through the door.
     ///
     /// The client keeps its side of the socket open until it has the answer, as all common clients do. On the slow way,
     /// a host cannot answer any more after `shutdownOutput()`.
     ///
     /// @param base what every address of the host begins with, such as
-    ///             `http://127.0.0.1:40123/kX0…Zw/`. The host's `/threads` is at `threads` below it
+    ///             `http://127.0.0.1:40123/kX0…Zw/`. The host's `/soup` is `base.resolve("soup")`
     record Http(URI base) implements LocalDoor {
         /// Leaves out the secret, which would otherwise end up in a log.
         @Override public String toString() { return "Http[" + base.resolve("/") + "...]"; }

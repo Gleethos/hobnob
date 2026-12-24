@@ -3,11 +3,17 @@ package hobnob
 import dev.hobnob.api.Command
 import dev.hobnob.api.Connection
 import dev.hobnob.api.Hobnob
+import dev.hobnob.api.Hosting
 import dev.hobnob.api.Identity
 import dev.hobnob.api.Listeners
 import dev.hobnob.api.LocalDoor
+import dev.hobnob.api.Network
 import dev.hobnob.api.PeerId
-import dev.hobnob.api.Speed
+import dev.hobnob.api.Protocol
+import dev.hobnob.api.Readiness
+import dev.hobnob.api.Settings
+import dev.hobnob.api.Way
+import dev.hobnob.core.HobnobCore
 import spock.lang.Narrative
 import spock.lang.Subject
 import spock.lang.Title
@@ -22,6 +28,9 @@ With Hobnob it takes none of that. One device is the host. It shows its "peer id
 into a QR code. The other device is the guest, and connects to that peer id, wherever the host is. After that,
 both apps use ordinary sockets on their own device, and Hobnob carries what goes through them to the
 other side, encrypted.
+
+An app gets its Hobnob from `HobnobCore.open`. The first scenario shows every step of that. The others leave
+out what is the same each time.
 
 In these scenarios both peers are on one device, in a small world of their own without the internet:
 `Network.onThisDevice`. The connections between them are as real, and as encrypted, as over the internet.
@@ -44,27 +53,37 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
         """
         given: 'a program on the device of Ada, which answers in uppercase whatever is said to it'
             var chessProgram = closedLater(TcpServer.shouting())
-        and: 'the app of Ada hosts, and brings guests to that program'
-            var ada = open(Identity.random(), CHESS)
-            startHosting(ada, Listeners.at(chessProgram.address))
-        and: 'Ada shows her peer id to Ben, as text'
+        and: 'the settings of the two apps: the same protocol, and an identity for each'
+            var protocol = Protocol.bytes('chess/1')
+            var settingsOfAda = Settings.of(Identity.random(), protocol).withNetwork(Network.onThisDevice(noticeBoard))
+            var settingsOfBen = Settings.of(Identity.random(), protocol).withNetwork(Network.onThisDevice(noticeBoard))
+
+        when: 'the app of Ada opens its Hobnob, and tells it to host and to bring guests to that program'
+            var ada = closedLater(HobnobCore.open(settingsOfAda))
+            ada.tell(new Command.StartHosting(Listeners.at(chessProgram.address)))
+        then: 'soon the state says that others can get in'
+            soon.eventually { assert (ada.state().hosting() as Hosting.On).fastWay() instanceof Readiness.Ready }
+
+        when: 'Ada shows her peer id as a QR code, and the app of Ben connects to what it reads there'
             String qrCode = ada.state().self().text()
-
-        when: 'the app of Ben connects to the peer id'
-            var ben = open(Identity.random(), CHESS)
-            var connection = connect(ben, new PeerId(qrCode))
-
-        then: 'it is connected, on the fast way'
-            connection instanceof Connection.Connected
-            (connection as Connection.Connected).speed() == Speed.FAST
+            var ben = closedLater(HobnobCore.open(settingsOfBen))
+            ben.tell(new Command.Connect(new PeerId(qrCode)))
+        then: 'soon the state of Ben says that they are connected'
+            soon.eventually { assert ben.state().connectionTo(new PeerId(qrCode)).get() instanceof Connection.Connected }
 
         when: 'the app of Ben opens a socket to the door, sends the greeting of the door and then a move'
-            var door = (connection as Connection.Connected).door() as LocalDoor.Bytes
-            var socket = enter(door)
-            sayAndFinish(socket, 'pawn to e4')
+            var connection = ben.state().connectionTo(new PeerId(qrCode)).get() as Connection.Connected
+            var door = connection.door() as LocalDoor.Bytes
+            var socket = closedLater(new Socket(door.address().address, door.address().port))
+            socket.outputStream.write(door.greeting())
+            socket.outputStream.write('pawn to e4'.bytes)
+            socket.shutdownOutput()
 
         then: 'the program of Ada got the move without the greeting, and Ben reads its answer'
-            readAll(socket) == 'PAWN TO E4'
+            new String(socket.inputStream.readAllBytes()) == 'PAWN TO E4'
+
+        and: 'the connection is on the fast way, so nobody has to wait long for the next move'
+            connection.way() == Way.FAST
     }
 
     def 'A guest sends ordinary HTTP requests to a web server on the host\'s device'() {
@@ -73,7 +92,7 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
             protocol made with `Protocol.http`. The door is then a web address, a `LocalDoor.Http`. Its
             `base()` takes the place of the host's address: what is `/soup` at the host is `soup` below the base.
 
-            This is how the chat app Natter reaches the AI agents of oillamp, on another computer at home, for example.
+            This is how a chat app on a phone can reach a server on a computer at home, for example.
         """
         given: 'Ada has a web server with a recipe on her device, and hosts it'
             var recipes = closedLater(new WebServer('/soup': 'Boil the water first.'))
@@ -128,7 +147,7 @@ class Connecting_Two_Devices_Spec extends HobnobSpecification {
         reportInfo """
             A quiz in a living room: one device is the host, its peer id is on the screen as a QR code, and
             everybody scans it. The host's server sees one socket for each socket of a guest, as if the guests were
-            programs on its own device. A host has room for 16 guests at a time.
+            programs on its own device.
         """
         given: 'a host with a program that answers in uppercase'
             var host = open(Identity.random(), CHESS)

@@ -21,7 +21,8 @@ import java.util.concurrent.Semaphore;
 final class Door implements AutoCloseable {
 
     private static final int SOCKETS = 16;
-    private static final Duration TIME_FOR_GREETING = Duration.ofSeconds(5);
+    private static final int STRANGERS = 64;
+    private static final Duration TIME_FOR_PASSWORD = Duration.ofSeconds(5);
 
     private final Link link;
     private final Protocol protocol;
@@ -29,14 +30,16 @@ final class Door implements AutoCloseable {
     private final DoorPassword password = DoorPassword.random();
     private final ServerSocket entry;
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
-    private final Semaphore free = new Semaphore(SOCKETS);
+    /// For sockets of which nobody knows yet whether they are the app's, so that others cannot use up its places.
+    private final Semaphore freeForStrangers = new Semaphore(STRANGERS);
+    private final Semaphore freeForApp = new Semaphore(SOCKETS);
 
     /// Opens a door to `link`, which belongs to the door from then on.
     Door(Link link, Protocol protocol, Background background) throws IOException {
         this.link = link;
         this.protocol = protocol;
         this.background = background;
-        this.entry = new ServerSocket(0, SOCKETS, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}));
+        this.entry = new ServerSocket(0, STRANGERS, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}));
         background.start("door", this::acceptSockets);
     }
 
@@ -57,36 +60,27 @@ final class Door implements AutoCloseable {
             } catch (IOException closed) {
                 return;
             }
-            if (free.tryAcquire()) background.start("door-socket", () -> {
-                try {
-                    lead(socket);
-                } finally {
-                    free.release();
-                }
-            });
+            if (freeForStrangers.tryAcquire()) background.start("door-socket", () -> receive(socket));
             else Closing.cutOff(socket, protocol);
         }
     }
 
-    private void lead(Socket socket) {
+    private void receive(Socket socket) {
         open.add(socket);
         try {
             if (entry.isClosed()) throw new IOException("the door is closed");
-            // The host hears of a socket only once the password was right.
-            String firstLine = FirstLine.read(socket, TIME_FOR_GREETING);
-            switch (protocol.traffic()) {
-                case HTTP -> {
-                    password.requireInRequestLine(firstLine);
-                    try (DuplexStream stream = link.open()) {
-                        Plumbing.join(socket, stream, (app, host) -> passOnRequests(firstLine, app, host, socket), background);
-                    }
-                }
-                case BYTES -> {
-                    password.requireGreeting(firstLine);
-                    try (DuplexStream stream = StreamGreeting.send(protocol, link.open())) {
-                        Plumbing.join(socket, stream, InputStream::transferTo, background);
-                    }
-                }
+            String firstLine;
+            try {
+                firstLine = FirstLine.read(socket, TIME_FOR_PASSWORD);
+                requirePassword(firstLine);
+            } finally {
+                freeForStrangers.release();
+            }
+            if (!freeForApp.tryAcquire()) throw new IOException("the app has too many sockets open");
+            try {
+                lead(socket, firstLine);
+            } finally {
+                freeForApp.release();
             }
         } catch (IOException broken) {
             Closing.cutOff(socket, protocol);
@@ -96,6 +90,23 @@ final class Door implements AutoCloseable {
         } finally {
             open.remove(socket);
             Closing.quietly(socket);
+        }
+    }
+
+    private void requirePassword(String firstLine) throws IOException {
+        switch (protocol.traffic()) {
+            case HTTP -> password.requireInRequestLine(firstLine);
+            case BYTES -> password.requireGreeting(firstLine);
+        }
+    }
+
+    /// The host hears of a socket only now that the password was right.
+    private void lead(Socket socket, String firstLine) throws IOException, InterruptedException {
+        try (DuplexStream stream = link.open()) {
+            Plumbing.join(socket, stream, switch (protocol.traffic()) {
+                case HTTP -> (app, host) -> passOnRequests(firstLine, app, host, socket);
+                case BYTES -> InputStream::transferTo;
+            }, background);
         }
     }
 

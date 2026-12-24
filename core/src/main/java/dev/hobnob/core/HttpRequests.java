@@ -13,13 +13,16 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /// Passes on what an HTTP/1.1 client sends on one socket, and takes the door's password out of the path of
-/// each request. Everything else stays as it is, byte for byte.
+/// each request. It also leaves out the offer to go on with HTTP/2 on the same socket, which Java's client makes in its first request, as
+/// it could not find the password in there. Everything else stays as it is, byte for byte.
 ///
 /// Most clients send several requests on one socket. To find where the next one begins, this has to know where the
 /// one before ends, and so it reads the headers that say so (RFC 9112, section 6).
 final class HttpRequests {
 
     private static final int MOST_BYTES_IN_HEAD = 1024 * 1024;
+    private static final int MOST_LETTERS_IN_METHOD = 32;
+    private static final Pattern OFFER_OF_HTTP2 = Pattern.compile("(?i)(upgrade:\\s*h2c|http2-settings:.*)\\s*");
     private static final Pattern LENGTH = Pattern.compile("[0-9]{1,18}");
     private static final Pattern CHUNK_LENGTH = Pattern.compile("[0-9a-fA-F]{1,15}");
 
@@ -37,8 +40,8 @@ final class HttpRequests {
     private sealed interface Body {
         record OfLength(long bytes) implements Body {}
         record InChunks() implements Body {}
-        /// The two sides go on in another protocol, such as WebSocket, or it is not clear what comes.
-        record Anything() implements Body {}
+        /// The client asked to go on in another protocol, such as WebSocket, and the host decides about that.
+        record AnotherProtocol() implements Body {}
     }
 
     /// Passes on requests until the client sends no more.
@@ -49,9 +52,11 @@ final class HttpRequests {
             switch (passOnHead(requestLine)) {
                 case Body.OfLength(long bytes) -> passOn(bytes);
                 case Body.InChunks() -> passOnChunks();
-                case Body.Anything() -> {
-                    client.transferTo(host);
-                    return;
+                case Body.AnotherProtocol() -> {
+                    if (!isNextARequest()) {
+                        client.transferTo(host);
+                        return;
+                    }
                 }
             }
         }
@@ -63,6 +68,7 @@ final class HttpRequests {
         Body body = new Body.OfLength(0);
         for (String line = readLine(); !line.isBlank(); line = readLine()) {
             if (head.size() + line.length() > MOST_BYTES_IN_HEAD) throw new IOException("the head of the request is too long");
+            if (OFFER_OF_HTTP2.matcher(line).matches()) continue;
             head.write(bytesOf(line));
             body = bodyAccordingTo(line, body);
         }
@@ -72,20 +78,38 @@ final class HttpRequests {
     }
 
     /// @param known what the headers before said
-    private static Body bodyAccordingTo(String header, Body known) {
+    private static Body bodyAccordingTo(String header, Body known) throws IOException {
         int colon = header.indexOf(':');
         if (colon < 0) return known;
         String value = header.substring(colon + 1).strip().toLowerCase(Locale.ROOT);
         return switch (header.substring(0, colon).toLowerCase(Locale.ROOT)) {
-            // Java's client asks for HTTP/2 this way, but goes on with HTTP/1.1 when the server does not answer that.
-            case "upgrade" -> value.equals("h2c") ? known : new Body.Anything();
-            case "transfer-encoding" -> known instanceof Body.Anything ? known : new Body.InChunks();
+            case "upgrade" -> new Body.AnotherProtocol();
+            case "transfer-encoding" -> known instanceof Body.AnotherProtocol ? known : new Body.InChunks();
             case "content-length" -> {
-                if (!(known instanceof Body.OfLength)) yield known;
-                yield LENGTH.matcher(value).matches() ? new Body.OfLength(Long.parseLong(value)) : new Body.Anything();
+                if (!LENGTH.matcher(value).matches()) throw new IOException("not the length of a body");
+                yield known instanceof Body.OfLength ? new Body.OfLength(Long.parseLong(value)) : known;
             }
             default -> known;
         };
+    }
+
+    /// Whether the client goes on with another request through this door, because the host has declined another
+    /// protocol. Nothing in another protocol begins like that, as only the app knows the password. This waits
+    /// for no more bytes than it needs to be sure.
+    private boolean isNextARequest() throws IOException {
+        String prefix = " " + password.pathPrefix();
+        client.mark(MOST_LETTERS_IN_METHOD + prefix.length());
+        try {
+            int next = client.read();
+            for (int letters = 0; next >= 'A' && next <= 'Z' && letters < MOST_LETTERS_IN_METHOD - 1; letters++) next = client.read();
+            for (int i = 0; i < prefix.length(); i++) {
+                if (next != prefix.charAt(i)) return false;
+                if (i < prefix.length() - 1) next = client.read();
+            }
+            return true;
+        } finally {
+            client.reset();
+        }
     }
 
     private void passOn(long bytes) throws IOException {

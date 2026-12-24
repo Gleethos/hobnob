@@ -7,14 +7,16 @@ import dev.hobnob.api.HobnobState;
 import dev.hobnob.api.Hosting;
 import dev.hobnob.api.Listeners;
 import dev.hobnob.api.PeerId;
+import dev.hobnob.api.Readiness;
 import dev.hobnob.api.Settings;
-import dev.hobnob.api.Speed;
+import dev.hobnob.api.Way;
 import org.jspecify.annotations.Nullable;
 import sprouts.Association;
 
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /// The one public class behind the interface [Hobnob]: apps get one from [#open], and need nothing else here.
 public final class HobnobCore implements Hobnob {
@@ -25,7 +27,7 @@ public final class HobnobCore implements Hobnob {
     private final Settings settings;
     private final Background background = new Background();
     private final Watchers watchers = new Watchers();
-    private final Ways ways;
+    private final Transports transports;
     private final Object closing = new Object();
     private final Object lock = new Object();
     // Everything below is guarded by the lock.
@@ -36,7 +38,7 @@ public final class HobnobCore implements Hobnob {
 
     private HobnobCore(Settings settings) {
         this.settings = settings;
-        this.ways = Ways.of(settings, background);
+        this.transports = Transports.of(settings, background);
         this.state = new HobnobState(settings.identity().peerId(), new Hosting.Off(), NO_CONNECTIONS);
     }
 
@@ -72,8 +74,8 @@ public final class HobnobCore implements Hobnob {
             case null -> false;
         };
         if (isGoingOn) return;
-        change(new HobnobState(state.self(), state.hosting(), state.connections().put(host, new Connection.Connecting(Speed.FAST))));
-        visits.put(host, new Visit(host, visits.get(host), ways, settings.protocol(), background, this::visitGoesOn, this::visitEnded));
+        change(new HobnobState(state.self(), state.hosting(), state.connections().put(host, new Connection.Connecting(Way.FAST))));
+        visits.put(host, new Visit(host, visits.get(host), transports, settings.protocol(), background, this::visitGoesOn, this::visitEnded));
     }
 
     private void visitGoesOn(Visit visit, Connection connection) {
@@ -100,16 +102,19 @@ public final class HobnobCore implements Hobnob {
     private void startHosting(Listeners listeners) {
         if (state.hosting() instanceof Hosting.On on && on.listeners().equals(listeners)) return;
         Reception before = latestReception;
-        var reception = new Reception(listeners, this::hostingGoesOn);
+        var reception = new Reception(listeners, this::wayInChanged);
         latestReception = reception;
-        change(new HobnobState(state.self(), reception.hosting(), state.connections()));
-        background.start("reception", () -> reception.openAfter(before, ways));
+        var preparing = new Readiness.Preparing();
+        change(new HobnobState(state.self(), new Hosting.On(listeners, preparing, preparing), state.connections()));
+        background.start("reception", () -> reception.openAfter(before, transports));
     }
 
-    private void hostingGoesOn(Reception reception, Hosting.On hosting) {
+    private void wayInChanged(Reception reception, UnaryOperator<Hosting.On> change) {
         synchronized (lock) {
-            if (latestReception != reception || state.hosting() instanceof Hosting.Off) return;
-            change(new HobnobState(state.self(), hosting, state.connections()));
+            // It may have ended, and even been followed by another one, in the meantime.
+            if (latestReception != reception || !(state.hosting() instanceof Hosting.On hosting)) return;
+            Hosting.On changed = change.apply(hosting);
+            if (!changed.equals(hosting)) change(new HobnobState(state.self(), changed, state.connections()));
         }
     }
 
@@ -137,7 +142,7 @@ public final class HobnobCore implements Hobnob {
             }
             if (reception != null) reception.close();
             background.awaitEnd(TIME_TO_CLOSE);
-            ways.close();
+            transports.close();
         }
     }
 }

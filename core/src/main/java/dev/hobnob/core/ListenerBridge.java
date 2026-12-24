@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
@@ -14,7 +15,8 @@ import java.util.concurrent.Semaphore;
 /// The host's side: brings each stream of a guest to the app's listener, as a socket of its own.
 final class ListenerBridge implements AutoCloseable {
 
-    private static final int STREAMS = 32;
+    private static final int STREAMS = 512;
+    private static final Duration TIME_FOR_GREETING = Duration.ofSeconds(15);
     private static final int MILLIS_TO_CONNECT = 3_000;
 
     private final InetSocketAddress listener;
@@ -56,13 +58,25 @@ final class ListenerBridge implements AutoCloseable {
     }
 
     private void join(DuplexStream stream, InetAddress from) throws IOException, InterruptedException {
-        switch (protocol.traffic()) {
-            case HTTP -> joinWithListener(stream, from);
-            case BYTES -> {
-                try (DuplexStream greeted = StreamGreeting.receive(protocol, stream)) {
-                    joinWithListener(greeted, from);
-                }
-            }
+        Thread impatience = background.start("impatience", () -> closeWithoutGreeting(stream));
+        DuplexStream greeted;
+        try {
+            greeted = StreamGreeting.answer(protocol, stream);
+        } finally {
+            impatience.interrupt();
+        }
+        try (greeted) {
+            joinWithListener(greeted, from);
+        }
+    }
+
+    /// So that somebody who opens streams and says nothing cannot take the places of all others.
+    private static void closeWithoutGreeting(DuplexStream stream) {
+        try {
+            Thread.sleep(TIME_FOR_GREETING);
+            stream.close();
+        } catch (InterruptedException greeted) {
+            // It came in time.
         }
     }
 

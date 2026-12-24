@@ -54,7 +54,7 @@ record TorProgram(Optional<Path> executable, boolean isOnline) {
     /// Starts the program, with a new empty directory for what it writes, and waits until it takes commands.
     Running start(Task task) throws IOException, InterruptedException {
         Path program = requireExecutable();
-        var deadline = Deadline.in(TIME_TO_START, "Tor startup timed out");
+        var deadline = TorDeadline.in(TIME_TO_START, "Tor startup timed out");
         Path directory = Files.createTempDirectory("hobnob-tor-",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         Process process = null;
@@ -89,7 +89,7 @@ record TorProgram(Optional<Path> executable, boolean isOnline) {
         return builder.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
     }
 
-    private static InetSocketAddress awaitControlAddress(Process process, Path addressFile, Path cookieFile, Deadline deadline)
+    private static InetSocketAddress awaitControlAddress(Process process, Path addressFile, Path cookieFile, TorDeadline deadline)
             throws IOException, InterruptedException {
         while (true) {
             if (!process.isAlive()) throw TorProblem.failed("Tor daemon exited");

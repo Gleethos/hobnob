@@ -4,10 +4,13 @@ import com.tngtech.archunit.core.domain.JavaClass
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.domain.JavaModifier
 import com.tngtech.archunit.core.importer.ClassFileImporter
+import dev.hobnob.api.Hobnob
+import dev.hobnob.core.HobnobCore
 import org.jspecify.annotations.NullMarked
 import spock.lang.Narrative
 import spock.lang.Shared
 import spock.lang.Specification
+import spock.lang.Subject
 import spock.lang.Title
 
 @Title('The shape of the code')
@@ -16,6 +19,7 @@ Many apps are to be built on Hobnob, and it should be possible to replace everyt
 changing one of them. This works as long as the API keeps some promises about its structure. A compiler
 does not check these promises, and a reviewer easily misses when one is broken, so they are checked here.
 ''')
+@Subject([Hobnob, HobnobCore])
 class The_Shape_Of_The_Code_Spec extends Specification {
 
     @Shared JavaClasses api = new ClassFileImporter().importPackages('dev.hobnob.api')

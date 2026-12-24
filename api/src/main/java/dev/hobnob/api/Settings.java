@@ -11,9 +11,9 @@ import java.util.Optional;
 /// @param protocol       what this peer's app speaks with others
 /// @param network        where to look for others
 /// @param patience       how long to try each way to a host
-/// @param slowWayProgram the program that makes the [slow way][Speed#SLOW] on the [internet][Network.Internet],
+/// @param slowWayProgram the program that makes the [slow way][Way#SLOW] on the [internet][Network.Internet],
 ///                       as an absolute path. It is not a part of the library, as some devices run
-///                       programs only from where the app was installed; the README says where to get it.
+///                       programs only from where the app was installed; `docs/HOW-IT-WORKS.md` says where to get it.
 ///                       Without it there is only the fast way, which is less robust. Hobnob starts it only
 ///                       when it is needed: always while hosting, and as a guest once the fast way failed
 public record Settings(Identity identity, Protocol protocol, Network network, Patience patience, Optional<Path> slowWayProgram) {
