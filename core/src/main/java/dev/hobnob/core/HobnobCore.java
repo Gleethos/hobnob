@@ -101,12 +101,11 @@ public final class HobnobCore implements Hobnob {
 
     private void startHosting(Listeners listeners) {
         if (state.hosting() instanceof Hosting.On on && on.listeners().equals(listeners)) return;
-        Reception before = latestReception;
-        var reception = new Reception(listeners, this::wayInChanged);
+        var reception = new Reception(listeners, latestReception, this::wayInChanged);
         latestReception = reception;
         var preparing = new Readiness.Preparing();
         change(new HobnobState(state.self(), new Hosting.On(listeners, preparing, preparing), state.connections()));
-        background.start("reception", () -> reception.openAfter(before, transports));
+        background.start("reception", () -> reception.open(transports));
     }
 
     private void wayInChanged(Reception reception, UnaryOperator<Hosting.On> change) {
