@@ -49,12 +49,14 @@ The ideas behind it:
 
 ## How to use it
 
-Hobnob runs on Java 25 or later. It is not in Maven Central yet, so you build it yourself, for which you need a JDK 27. `./gradlew publishToMavenLocal`
+Hobnob runs on Java 25 or later. It is not in Maven Central yet. The easiest way is to take [a single jar from its releases](#a-single-jar-for-one-platform-or-for-all).
+
+Or you build it yourself, for which you need a JDK 27. `./gradlew publishToMavenLocal`
 puts it into the repository on your own computer, and then a project can use it with Gradle:
 
 ```kotlin
 repositories { mavenLocal(); mavenCentral() }
-dependencies { implementation("dev.hobnob:hobnob-core:0.1.0") }
+dependencies { implementation("dev.hobnob:hobnob-core:0.0.0") }
 ```
 
 It brings about 30 MB of libraries along, nearly all of it for other platforms than yours. If that is too much, take a single jar.
@@ -65,22 +67,35 @@ It brings about 30 MB of libraries along, nearly all of it for other platforms t
 
 | Task                       | Jar                             | Runs on                                 | Size    |
 |----------------------------|---------------------------------|-----------------------------------------|---------|
-| `:platforms:linuxX64`      | `hobnob-0.1.0-linux-x64.jar`    | Linux on Intel and AMD                  | 8.1 MB  |
-| `:platforms:linuxArm64`    | `hobnob-0.1.0-linux-arm64.jar`  | Linux on ARM                            | 7.7 MB  |
-| `:platforms:linux`         | `hobnob-0.1.0-linux.jar`        | Linux on both                           | 14.7 MB |
-| `:platforms:windowsX64`    | `hobnob-0.1.0-windows-x64.jar`  | Windows on Intel and AMD                | 6.9 MB  |
-| `:platforms:macosArm64`    | `hobnob-0.1.0-macos-arm64.jar`  | macOS on Apple's processors             | 6.6 MB  |
-| `:platforms:allPlatforms`  | `hobnob-0.1.0-all-platforms.jar`| all of these                            | 26.0 MB |
+| `:platforms:linuxX64`      | `hobnob-0.0.0-linux-x64.jar`    | Linux on Intel and AMD                  | 8.1 MB  |
+| `:platforms:linuxArm64`    | `hobnob-0.0.0-linux-arm64.jar`  | Linux on ARM                            | 7.7 MB  |
+| `:platforms:linux`         | `hobnob-0.0.0-linux.jar`        | Linux on both                           | 14.7 MB |
+| `:platforms:windowsX64`    | `hobnob-0.0.0-windows-x64.jar`  | Windows on Intel and AMD                | 6.9 MB  |
+| `:platforms:macosArm64`    | `hobnob-0.0.0-macos-arm64.jar`  | macOS on Apple's processors             | 6.6 MB  |
+| `:platforms:allPlatforms`  | `hobnob-0.0.0-all-platforms.jar`| all of these                            | 26.0 MB |
 
 Linux needs glibc 2.34 or later, as Ubuntu 22.04, Debian 12, Fedora 35 and all later ones have it. On an older one, or with musl, as in Alpine, only the slow way works.
-Copy the jar into your project. The program for the slow way is not in it.
+The program for the slow way is not in it.
 
-It takes the place of `hobnob-api`, `hobnob-core`, `iroh` and `jna`, so an app has none of these next to it. It still needs the ordinary libraries, which many apps have anyway, and which are
-3.5 MB otherwise:
+The jars of each version are at the [releases](https://github.com/Gleethos/hobnob/releases), and Gradle can fetch them from there. Such a jar takes the place of `hobnob-api`, `hobnob-core`,
+`iroh` and `jna`, so an app has none of these next to it. It still needs the ordinary libraries, which many apps have anyway, and which are 3.5 MB otherwise:
 
 ```kotlin
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository {
+            ivy("https://github.com/Gleethos/hobnob/releases/download") {
+                patternLayout { artifact("v[revision]/[module]-[revision]-[classifier].[ext]") }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule("dev.hobnob", "hobnob") }
+    }
+}
+
 dependencies {
-    implementation(files("libs/hobnob-0.1.0-linux-x64.jar"))
+    implementation("dev.hobnob:hobnob:0.0.0:linux-x64@jar")
     implementation("io.github.globaltcad:sprouts:2.8.1")
     runtimeOnly("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     runtimeOnly("org.jetbrains.kotlin:kotlin-stdlib:2.2.21")
